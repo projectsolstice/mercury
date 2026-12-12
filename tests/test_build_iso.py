@@ -132,10 +132,14 @@ class BootFilesTests(unittest.TestCase):
             shim_dir = root / "usr/lib/mercury/secure-boot"
             shim = shim_dir / "shimx64.efi"
             mok = shim_dir / "mmx64.efi"
-            for path in (loader, signed, shim):
+            loader.parent.mkdir(parents=True)
+            loader.touch()
+            self.assertEqual(iso.select_efi_bootloaders(root), {"EFI/BOOT/BOOTX64.EFI": loader})
+            for path in (signed, shim):
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.touch()
-            self.assertEqual(iso.select_efi_bootloaders(root), {"EFI/BOOT/BOOTX64.EFI": loader})
+            with self.assertRaisesRegex(ValueError, "Incomplete signed EFI chain"):
+                iso.select_efi_bootloaders(root)
             mok.touch()
             loader.unlink()
             self.assertEqual(iso.select_efi_bootloaders(root), {
@@ -144,7 +148,7 @@ class BootFilesTests(unittest.TestCase):
                 "EFI/BOOT/grubx64.efi": signed,
             })
             shim.unlink()
-            with self.assertRaisesRegex(ValueError, "unsigned loader is missing"):
+            with self.assertRaisesRegex(ValueError, "Incomplete signed EFI chain"):
                 iso.select_efi_bootloaders(root)
 
     def test_efi_image_size_rounds_up_with_headroom(self):

@@ -59,6 +59,14 @@ on an installed system with:
 sudo /usr/libexec/mercury-secure-boot enroll
 ```
 
+On a machine that does not yet trust Mercury, boot the installer with Secure
+Boot off. Keep your disk recovery passphrase available. If enrollment was
+queued during setup, skip the command above. Reboot, confirm **Enroll MOK**
+in MokManager with the password `mercury`, then enable Secure Boot in firmware.
+Check the running installation with `sudo /usr/libexec/mercury-secure-boot status`.
+Look for Secure Boot enabled, the Mercury key enrolled, and `[integrity]` in
+the lockdown line. A pending key still needs confirmation at the console.
+
 ## Verify
 
 Images are signed keylessly with cosign. See [SECURITY.md](SECURITY.md) for

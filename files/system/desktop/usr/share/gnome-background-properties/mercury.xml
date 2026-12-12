@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE wallpapers SYSTEM "gnome-wp-list.dtd">
+<wallpapers>
+  <wallpaper deleted="false">
+    <name>Cosmic Cliffs</name>
+    <filename>/usr/share/backgrounds/mercury/cosmic-cliffs.jpg</filename>
+    <options>zoom</options>
+    <artist>NASA, ESA, CSA, and STScI</artist>
+  </wallpaper>
+  <wallpaper deleted="false">
+    <name>Earthrise</name>
+    <filename>/usr/share/backgrounds/mercury/earthrise.jpg</filename>
+    <options>zoom</options>
+    <artist>NASA/Bill Anders</artist>
+  </wallpaper>
+</wallpapers>

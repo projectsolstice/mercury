@@ -1,12 +1,14 @@
 """Regression tests for Mercury system defaults, services, and packaging."""
 from __future__ import annotations
 
+import configparser
 import os
 import shutil
 import subprocess
 import tempfile
 import tomllib
 import unittest
+import xml.etree.ElementTree as ET
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -25,6 +27,9 @@ class SystemDefaultsTests(unittest.TestCase):
         add_idx = text.index("flatpak remote-add --system --if-not-exists flathub")
         preinstall_idx = text.index("flatpak preinstall --system -y --noninteractive")
         self.assertLess(add_idx, preinstall_idx)
+        apps = configparser.ConfigParser()
+        apps.read(ROOT / "files/oci/mercury-flatpak/preinstall.d/mercury.preinstall")
+        self.assertEqual(apps["Flatpak Preinstall io.github.kolunmi.Bazaar"]["Branch"], "stable")
 
     def test_oo7_daemon_enabled_in_user_default_target(self):
         link = ROOT / "files/system/shared/usr/lib/systemd/user/default.target.wants/oo7-daemon.service"
@@ -60,7 +65,9 @@ class SystemDefaultsTests(unittest.TestCase):
 
     def test_ghostty_and_flatpak_dynamic_theme_defaults(self):
         ghostty = (ROOT / "files/system/desktop/usr/share/mercury/ghostty/base.conf").read_text()
-        self.assertIn("config-file = ?~/.config/ghostty/themes/triton", ghostty)
+        self.assertIn("theme = triton", ghostty.splitlines())
+        seed = ROOT / "files/system/desktop/usr/share/user-tmpfiles.d/mercury-ghostty.conf"
+        self.assertIn("C %h/.config/ghostty/config 0644 - - - /etc/skel/.config/ghostty/config", seed.read_text())
         flatpak = (ROOT / "files/system/desktop/usr/share/mercury/flatpak-overrides/global").read_text()
         self.assertIn("xdg-config/kdeglobals:ro", flatpak)
 
@@ -80,19 +87,18 @@ class SystemDefaultsTests(unittest.TestCase):
 
     def test_space_wallpapers_and_triton_default_wiring(self):
         bg_dir = ROOT / "files/system/desktop/usr/share/backgrounds/mercury"
-        img = bg_dir / "cosmic-cliffs.jpg"
-        self.assertTrue(img.is_file(), f"missing wallpaper {img}")
-        data = img.read_bytes()
-        self.assertGreater(len(data), 10_000)
-        self.assertEqual(data[:2], b"\xff\xd8", "cosmic-cliffs.jpg is not a JPEG")
-        self.assertFalse((bg_dir / "saturn-eclipse.jpg").exists())
-
-        license_text = (
-            ROOT / "files/system/desktop/usr/share/licenses/mercury-wallpapers/LICENSE.txt"
-        ).read_text()
-        self.assertIn("cosmic-cliffs.jpg", license_text)
-        self.assertNotIn("saturn-eclipse.jpg", license_text)
-        self.assertIn("Public Domain", license_text)
+        share = bg_dir.parent.parent
+        catalog = ET.parse(share / "gnome-background-properties/mercury.xml")
+        credits = (share / "licenses/mercury-wallpapers/LICENSE.txt").read_text()
+        paths = [entry.findtext("filename") for entry in catalog.findall("wallpaper")]
+        self.assertCountEqual(paths, [f"/usr/share/backgrounds/mercury/{p.name}" for p in bg_dir.iterdir()])
+        self.assertGreaterEqual(len(paths), 2)
+        for path in bg_dir.iterdir():
+            with self.subTest(path=path):
+                self.assertIn(path.name, credits)
+                self.assertGreater(path.stat().st_size, 10_000)
+                with path.open("rb") as image:
+                    self.assertEqual(image.read(2), b"\xff\xd8")
 
         expected_path = "/usr/share/backgrounds/mercury/cosmic-cliffs.jpg"
         self.assertEqual(
@@ -109,6 +115,12 @@ class SystemDefaultsTests(unittest.TestCase):
         ).read_text()
         self.assertIn("C %S/triton/wallpaper", user_tmpfiles)
         self.assertIn("/usr/share/mercury/triton/default-wallpaper", user_tmpfiles)
+
+    def test_podman_skips_system_users(self):
+        units = ROOT / "files/system/shared/usr/lib/systemd/user"
+        for unit in ("podman.service", "podman.socket"):
+            dropin = units / f"{unit}.d/10-mercury.conf"
+            self.assertIn("ConditionUser=!@system", dropin.read_text().splitlines())
 
     def test_shell_configs_syntax_and_tool_hooks(self):
         bash_files = [

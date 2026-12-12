@@ -71,29 +71,39 @@ find_esp() {
     trap 'umount "$esp" && rmdir "$esp"' EXIT
 }
 
+# The runtime includes coreutils but not diffutils (cmp). Hash stdin so
+# filenames do not enter the comparison. Never equate two read failures.
+same_file() {
+    local a b
+    a="$(sha256sum < "$1")" || return 1
+    b="$(sha256sum < "$2")" || return 1
+    [[ $a == "$b" ]]
+}
+
 # Copy a file onto the ESP only when it differs, via a temporary name so an
 # interrupted write never leaves a truncated bootloader.
 put() {
     local from="$1" to="$2"
-    if [ -f "$to" ] && cmp -s "$from" "$to"; then
-        return 1
+    if [ -f "$to" ] && same_file "$from" "$to"; then
+        return 0
     fi
     install -D -m 0644 "$from" "$to.new"
     mv -f "$to.new" "$to"
+    changed=1
     echo "updated $to"
 }
 
 install_files() {
     local esp="$1" changed=0
-    put "$src/shimx64.efi" "$esp/EFI/mercury/shimx64.efi" && changed=1
-    put "$src/mmx64.efi" "$esp/EFI/mercury/mmx64.efi" && changed=1
-    put "$sdboot" "$esp/EFI/mercury/grubx64.efi" && changed=1
+    put "$src/shimx64.efi" "$esp/EFI/mercury/shimx64.efi"
+    put "$src/mmx64.efi" "$esp/EFI/mercury/mmx64.efi"
+    put "$sdboot" "$esp/EFI/mercury/grubx64.efi"
     # bootctl update leaves \EFI\BOOT\BOOTX64.EFI alone once it is not
     # systemd-boot, so the shim fallback survives systemd-boot updates.
-    put "$src/shimx64.efi" "$esp/EFI/BOOT/BOOTX64.EFI" && changed=1
-    put "$src/mmx64.efi" "$esp/EFI/BOOT/mmx64.efi" && changed=1
-    put "$sdboot" "$esp/EFI/BOOT/grubx64.efi" && changed=1
-    put "$src/shimx64.efi" "$esp/EFI/org.gnome.os/shimx64.efi" && changed=1
+    put "$src/shimx64.efi" "$esp/EFI/BOOT/BOOTX64.EFI"
+    put "$src/mmx64.efi" "$esp/EFI/BOOT/mmx64.efi"
+    put "$sdboot" "$esp/EFI/BOOT/grubx64.efi"
+    put "$src/shimx64.efi" "$esp/EFI/org.gnome.os/shimx64.efi"
     if [ "$changed" -eq 1 ]; then
         sync -f "$esp/EFI"
     fi
@@ -112,12 +122,15 @@ esp_dev() {
 # any. An entry with the same path on another partition does not count: a
 # previous install leaves one behind, and it boots nothing.
 boot_entry() {
-    local line dev on_esp=
+    local line dev uuid on_esp
     dev="$(esp_dev "$1")"
-    # Firmware entries name a GPT partition by its UUID.
-    if [ "$(lsblk -dno PTTYPE "$dev")" = gpt ]; then
-        on_esp="gpt,$(lsblk -dno PARTUUID "$dev"),"
-    fi
+    # Mercury installs GPT. lsblk without libudev can return empty
+    # partition columns. Never match a stale entry by loader path alone.
+    uuid="$(blkid -p -s PART_ENTRY_UUID -o value "$dev")" ||
+        die "cannot probe the ESP partition UUID on $dev"
+    [[ $uuid =~ ^[[:xdigit:]]{8}(-[[:xdigit:]]{4}){3}-[[:xdigit:]]{12}$ ]] ||
+        die "invalid GPT partition UUID on $dev"
+    on_esp="gpt,$uuid,"
     while IFS= read -r line; do
         if [[ ${line,,} == *"${on_esp,,}"*'\efi\mercury\shimx64.efi'* && $line =~ ^Boot([0-9A-Fa-f]{4}) ]]; then
             echo "${BASH_REMATCH[1]}"
@@ -454,7 +467,7 @@ check_moks() {
     fi
     for der in "$dir"/MOK-*.der; do
         [ -e "$der" ] || continue
-        if cmp -s "$der" "$cert"; then
+        if same_file "$der" "$cert"; then
             mercury=1
             continue
         fi
