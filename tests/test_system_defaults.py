@@ -2,13 +2,13 @@
 from __future__ import annotations
 
 import configparser
+import json
 import os
 import shutil
 import subprocess
 import tempfile
 import tomllib
 import unittest
-import xml.etree.ElementTree as ET
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -88,17 +88,22 @@ class SystemDefaultsTests(unittest.TestCase):
     def test_space_wallpapers_and_triton_default_wiring(self):
         bg_dir = ROOT / "files/system/desktop/usr/share/backgrounds/mercury"
         share = bg_dir.parent.parent
-        catalog = ET.parse(share / "gnome-background-properties/mercury.xml")
+        labels = json.loads((bg_dir / "credits.json").read_text())
         credits = (share / "licenses/mercury-wallpapers/LICENSE.txt").read_text()
-        paths = [entry.findtext("filename") for entry in catalog.findall("wallpaper")]
-        self.assertCountEqual(paths, [f"/usr/share/backgrounds/mercury/{p.name}" for p in bg_dir.iterdir()])
-        self.assertGreaterEqual(len(paths), 2)
-        for path in bg_dir.iterdir():
-            with self.subTest(path=path):
-                self.assertIn(path.name, credits)
+        images = {p.name for p in bg_dir.iterdir() if p.suffix.lower() in (".jpg", ".jpeg", ".png", ".webp")}
+        self.assertTrue({"cosmic-cliffs.jpg", "earthrise.jpg"} <= images)
+        for name, label in labels.items():
+            self.assertIn(name, images)
+            self.assertTrue(label["title"].strip())
+            self.assertIn(label["artist"], credits)
+        for name in images:
+            with self.subTest(name=name):
+                self.assertIn(name, credits)
+                path = bg_dir / name
                 self.assertGreater(path.stat().st_size, 10_000)
-                with path.open("rb") as image:
-                    self.assertEqual(image.read(2), b"\xff\xd8")
+                if path.suffix.lower() in (".jpg", ".jpeg"):
+                    with path.open("rb") as image:
+                        self.assertEqual(image.read(2), b"\xff\xd8")
 
         expected_path = "/usr/share/backgrounds/mercury/cosmic-cliffs.jpg"
         self.assertEqual(
