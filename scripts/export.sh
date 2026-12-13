@@ -46,7 +46,14 @@ labels=(
 [[ -n $OCI_IMAGE_REVISION ]] && labels+=(--label "org.opencontainers.image.revision=$OCI_IMAGE_REVISION")
 
 source scripts/pack-image.sh
+if [[ ${1:-} == --checked-out ]]; then
+    # The runner retains the OCI layout through testing and publication.
+    pack_image "$bundle/rootfs" "$PWD/$scratch/output" --tag latest "${labels[@]}"
+    trap - EXIT
+    exit 0
+fi
 pack_image "$bundle/rootfs" "$PWD/$scratch/output" "${labels[@]}"
+import_image "$PWD/$scratch/output"
 mounted=$($SUDO_CMD podman image mount "$NEW_ID")
 $SUDO_CMD python3 -I scripts/image_rootfs.py verify "$mounted" "$bundle/metadata.jsonl"
 $SUDO_CMD podman image umount "$NEW_ID" >/dev/null

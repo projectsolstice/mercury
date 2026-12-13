@@ -16,7 +16,7 @@ Build-enforced invariants:
 
 1. The base element prepares `rootfs/` in the artifact. While fakecap is active, it records file types, ownership, modes, hardlinks and binary extended attributes in `metadata.jsonl`. The final element adds the boot tree and combines the component manifests from `plugins/chunkah-ownership.py` in `ownership.tsv`.
 2. `just export` checks out a disposable copy. Never use a hardlinked checkout for this step. The exporter stamps `VERSION_ID` and `IMAGE_VERSION`, restores metadata inside a chroot, and applies component and update-interval attributes. It restores ownership before permission bits and capabilities because chown can clear both.
-3. `scripts/pack-image.sh` passes the filesystem read-only to Chunkah with the 120-layer limit. Podman imports the resulting OCI layout once. Before tagging, the exporter checks the mounted image against the original metadata, excluding the root and pruned sysroot contents.
+3. `scripts/pack-image.sh` passes the filesystem read-only to Chunkah with the 120-layer limit. Local exports load the layout into Podman. CI unpacks the final layers with umoci and retains the layout for installation and publication. Both paths check the resulting filesystem against the original metadata, excluding the root and pruned sysroot contents.
 4. `just chunkify` remains available to repack an existing local image using the saved `.build-ownership/<image-id>.tsv`. Normal builds already produce a chunked image.
 
 ## Required base post-install steps

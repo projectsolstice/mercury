@@ -25,15 +25,24 @@ cleanup_install_test() {
 }
 trap cleanup_install_test EXIT
 
+target=("$image")
+storage=(-v /var/lib/containers:/var/lib/containers)
+source_ref="containers-storage:localhost/$image"
+if [[ -n ${MERCURY_ROOTFS:-} ]]; then
+    target=(--rootfs "$MERCURY_ROOTFS:O")
+    storage=(-v "${MERCURY_OCI:?}:/run/mercury-oci:ro")
+    source_ref=oci:/run/mercury-oci
+fi
+
 install_disk() {
     local device=$1
     shift
     $SUDO_CMD podman run -i --rm --privileged --pid=host --ipc=host \
-        -v /dev:/dev -v /var/lib/containers:/var/lib/containers \
-        --security-opt label=type:unconfined_t "$image" \
+        -v /dev:/dev "${storage[@]}" \
+        --security-opt label=type:unconfined_t "${target[@]}" \
         /usr/libexec/mercury/mercury-install run \
         --disk "$device" --allow-loop --generic-image \
-        --source-imgref "containers-storage:localhost/$image" \
+        --source-imgref "$source_ref" \
         --target-imgref ghcr.io/projectsolstice/mercury:latest \
         --no-wifi-handoff --json "$@"
 }
@@ -48,7 +57,7 @@ fallocate -l 30G "$luks_disk"
 lo_luks=$($SUDO_CMD losetup -f --show -P "$luks_disk")
 echo "==> Installing $image (LUKS2) to $lo_luks..."
 install_disk "$lo_luks" --encrypt --passphrase-fd 0 <<< 'mercury-test-passphrase'
-$SUDO_CMD podman run --rm --privileged -v /dev:/dev "$image" cryptsetup isLuks "${lo_luks}p2"
+$SUDO_CMD podman run --rm --privileged -v /dev:/dev "${target[@]}" cryptsetup isLuks "${lo_luks}p2"
 esp_mnt=$(mktemp -d)
 $SUDO_CMD mount -o ro "${lo_luks}p1" "$esp_mnt"
 if ! $SUDO_CMD grep -rqs "rd.luks.name=" "$esp_mnt/loader/entries"; then
@@ -90,7 +99,7 @@ $SUDO_CMD podman run --rm --privileged --pid=host --ipc=host \
     -v "${PWD}/scripts/vm/verify.sh:/run/mercury-install-verify.sh:ro" \
     -v "${PWD}/scripts/vm/verify.service:/run/mercury-install-verify.service:ro" \
     --security-opt label=type:unconfined_t \
-    --entrypoint /bin/bash "$image" -euo pipefail -c '
+    --entrypoint /bin/bash "${target[@]}" -euo pipefail -c '
         sysroot=/run/mercury-verify-sysroot
         deploy=/run/mercury-verify-deploy
         mkdir -p "$sysroot" "$deploy"

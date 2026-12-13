@@ -154,7 +154,8 @@ _require-bcvk: _require-image
 
 [group('vm')]
 [doc('Run unencrypted + LUKS2 install, OOBE, and boot checks in QEMU')]
-install-test $base_dir=base_dir: _require-image
+install-test $base_dir=base_dir:
+    @if [ -z "${MERCURY_ROOTFS:-}" ]; then just _require-image; fi
     @bash scripts/vm/install-test.sh
 
 [group('build')]
@@ -210,8 +211,10 @@ verify $image_ref="":
 lint:
     #!/usr/bin/env bash
     set -euo pipefail
-    $SUDO_CMD podman run --rm --privileged --pull=never "$image" bootc container lint
-    $SUDO_CMD podman run --rm -i --pull=never "$image" bash -s <<'CHECKS'
+    target=(--pull=never "$image")
+    if [[ -n ${MERCURY_ROOTFS:-} ]]; then target=(--rootfs "$MERCURY_ROOTFS:O"); fi
+    $SUDO_CMD podman run --rm --privileged "${target[@]}" bootc container lint
+    $SUDO_CMD podman run --rm -i "${target[@]}" bash -s <<'CHECKS'
     set -uo pipefail
     STATUS=0; SD=/usr/lib/systemd
     fail() { echo "FAIL: $1" >&2; STATUS=1; }

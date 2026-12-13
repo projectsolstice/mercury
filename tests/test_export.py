@@ -45,8 +45,13 @@ class ExportTests(unittest.TestCase):
             ''', "export", str(ROOT / "scripts/export.sh"), str(int(fail)), str(int(ci))],
                 cwd=tmp, text=True, capture_output=True)
             self.assertEqual(result.returncode, 42 if fail else 0, result.stderr)
-            self.assertEqual(list(root.glob(".build-out.*")), [])
             calls = (root / "calls").read_text()
+            if ci:
+                self.assertTrue((root / ".build-out.test/bundle").exists())
+                self.assertNotIn("pull --quiet oci:", calls)
+                self.assertIn("--tag latest", calls)
+                return calls
+            self.assertEqual(list(root.glob(".build-out.*")), [])
             self.assertIn("image umount final", calls)
             if fail:
                 self.assertNotIn("tag final", calls)
@@ -58,15 +63,15 @@ class ExportTests(unittest.TestCase):
     def test_ci_packs_once(self):
         calls = self.run_export()
         self.assertNotIn("bst artifact checkout", calls)
-        self.assertEqual(calls.count("pull --quiet oci:"), 1)
         self.assertIn("--label containers.bootc=1", calls)
         self.assertIn("--label org.opencontainers.image.revision=revision", calls)
         self.assertIn("--label org.opencontainers.image.version=release", calls)
 
     def test_failed_verification_does_not_retag(self):
-        self.run_export(fail=True)
+        self.run_export(fail=True, ci=False)
 
     def test_local_export_performs_own_checkout(self):
         calls = self.run_export(ci=False)
+        self.assertEqual(calls.count("pull --quiet oci:"), 1)
         self.assertIn("bst artifact checkout oci/mercury.bst", calls)
         self.assertNotIn("--hardlinks", calls)

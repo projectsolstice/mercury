@@ -251,6 +251,8 @@ jobs:
         run: |
           scratch=$(mktemp -d .build-out.XXXXXXXX)
           echo "scratch=$scratch" >> "$GITHUB_OUTPUT"
+          echo "MERCURY_ROOTFS=$PWD/$scratch/unpacked" >> "$GITHUB_ENV"
+          echo "MERCURY_OCI=$PWD/$scratch/output/image" >> "$GITHUB_ENV"
           just bst artifact checkout oci/mercury.bst --directory "/src/$scratch/bundle"
 
       - name: Remove Secure Boot key
@@ -265,8 +267,6 @@ jobs:
           BUILD_IMAGE_NAME: ${{ env.IMAGE_NAME }}
           OCI_IMAGE_REVISION: ${{ github.sha }}
           SCRATCH: ${{ steps.checkout-rootfs.outputs.scratch }}
-          BCVK_VERSION: v0.22.0
-          BCVK_SHA256: eb72198c0d36fab75bfcadbb6794a87afa6f496a4da6b1b34d27728243fa6474
           # renovate: datasource=pypi depName=virt-firmware
           VIRT_FIRMWARE_VERSION: "26.12"
         run: |
@@ -276,9 +276,20 @@ jobs:
           bash scripts/vm/setup-ci.sh &
           tooling=$!
           just pack-checked-out "$SCRATCH"
+          wait "$tooling"
+          sudo rm -rf -- "$SCRATCH/bundle/rootfs"
+          set -o pipefail
+          sudo skopeo inspect --config "oci:$MERCURY_OCI:latest" |
+            jq -e --arg revision "$GITHUB_SHA" '
+              .architecture == "amd64" and .os == "linux" and
+              .config.Labels["containers.bootc"] == "1" and
+              .config.Labels["org.opencontainers.image.revision"] == $revision and
+              (.rootfs.diff_ids | length | . > 0 and . <= 120)'
+          echo "==> Unpacking the final OCI layers for verification"
+          sudo umoci raw unpack --image "$MERCURY_OCI:latest" "$MERCURY_ROOTFS"
+          sudo python3 -I scripts/image_rootfs.py verify "$MERCURY_ROOTFS" "$SCRATCH/bundle/metadata.jsonl"
           just lint
           wait "$cleanup"
-          wait "$tooling"
 
       # PR builds run the fast ephemeral boot-test (~1.5m). Main/dispatch runs
       # the unified install-test below, which exercises real unencrypted + LUKS2
@@ -289,7 +300,9 @@ jobs:
         env:
           BOOT_TEST_TIMEOUT: "360"
           BOOT_TEST_LOG_DIR: logs/boot-test
-        run: just boot-test
+        run: |
+          mkdir -p "$BOOT_TEST_LOG_DIR"
+          sudo bash scripts/vm/boot-rootfs.sh "$MERCURY_ROOTFS" "$PWD/$BOOT_TEST_LOG_DIR" "$BOOT_TEST_TIMEOUT"
 
       # Both tests read the same image and use independent disks and firmware.
       # Collect both exit codes before allowing any publication.
@@ -299,7 +312,7 @@ jobs:
         env:
           INSTALL_TEST_TIMEOUT: "600"
         run: |
-          PATH="${RUNNER_TEMP}/firmware/bin:$PATH" ROOTFUL=1 timeout 5m bash scripts/secure_boot_test.sh "localhost/${IMAGE_NAME}:latest" &
+          PATH="${RUNNER_TEMP}/firmware/bin:$PATH" ROOTFUL=1 timeout 5m bash scripts/secure_boot_test.sh "$MERCURY_ROOTFS" &
           probe=$!
           status=0
           just install-test || { status=$?; echo "::error::Installation test failed ($status)"; }
@@ -325,7 +338,7 @@ jobs:
           GH_ACTOR: ${{ github.actor }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          echo "$GH_TOKEN" | sudo podman login ghcr.io --username "$GH_ACTOR" --password-stdin
+          echo "$GH_TOKEN" | sudo skopeo login ghcr.io --username "$GH_ACTOR" --password-stdin
           mkdir -p ~/.docker
           echo "$GH_TOKEN" | podman login ghcr.io --username "$GH_ACTOR" --password-stdin \
             --compat-auth-file ~/.docker/config.json
@@ -338,11 +351,10 @@ jobs:
           SHA: ${{ github.sha }}
         run: |
           set -euo pipefail
-          sudo podman tag "localhost/${IMAGE_NAME}:latest" "${IMAGE}:${SHA}"
           ok=false
           for attempt in 1 2 3; do
-            if sudo podman push --compression-format=zstd \
-              --digestfile "${RUNNER_TEMP}/digest.txt" "${IMAGE}:${SHA}"; then ok=true; break; fi
+            if sudo skopeo copy --format oci --dest-compress-format zstd \
+              --digestfile "${RUNNER_TEMP}/digest.txt" "oci:$MERCURY_OCI:latest" "docker://${IMAGE}:${SHA}"; then ok=true; break; fi
             echo "push attempt ${attempt} failed"; sleep 5
           done
           $ok || { echo "::error::push failed for ${IMAGE}:${SHA}"; exit 1; }
@@ -427,3 +439,11 @@ jobs:
           path: mercury.spdx.json
           retention-days: 90
           if-no-files-found: ignore
+
+      - name: Remove disposable image and rootfs
+        if: always() && steps.checkout-rootfs.outputs.scratch != ''
+        env:
+          SCRATCH: ${{ steps.checkout-rootfs.outputs.scratch }}
+        run: |
+          [[ "$SCRATCH" =~ ^\.build-out\.[a-zA-Z0-9]+$ ]]
+          sudo rm -rf --one-file-system -- "$SCRATCH"

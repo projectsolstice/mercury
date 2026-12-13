@@ -23,7 +23,7 @@ verify_guest() {
     check plymouth 'command -v plymouth plymouthd'
     check plymouth-theme 'test -r /usr/share/plymouth/themes/spinner/spinner.plymouth -a -r /usr/share/plymouth/themes/spinner/watermark.png'
     check core-apps 'command -v nautilus gnome-disks baobab gnome-text-editor'
-    if [[ $runner == local_command ]]; then
+    if [[ $runner == local_command && ${2:-} != --ephemeral ]]; then
         check boot-kargs 'grep -qw quiet /proc/cmdline && grep -qw splash /proc/cmdline && grep -qw loglevel=3 /proc/cmdline && grep -qw rd.udev.log_level=3 /proc/cmdline'
     fi
     check bootc 'bootc status'
@@ -59,7 +59,7 @@ if [[ ${BASH_SOURCE[0]} == "$0" ]]; then
         pgrep -u greeter -x triton >/dev/null && break
         sleep 1
     done
-    if verify_guest local_command; then
+    if verify_guest local_command "${1:-}"; then
         echo MERCURY_INSTALL_VERIFY_PASS
     else
         echo MERCURY_INSTALL_VERIFY_FAIL

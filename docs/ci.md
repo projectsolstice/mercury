@@ -30,9 +30,11 @@ The image job uses a read-only cache. On signed builds, BuildStream resolves the
 
 BuildStream checks out a private copy of the prepared filesystem. The workflow removes the signing key before restoring metadata and running Chunkah. The checkout cannot share hardlinks with the cache because packaging changes file ownership, permissions and contents. Cache cleanup and VM tooling installation overlap packaging and must finish before VM testing.
 
-On main, the Secure Boot probe and install test run concurrently against the same image with separate disks and firmware. Both must pass before publishing.
+CI keeps the final OCI layout and unpacks it with `umoci raw unpack`. It verifies the OCI labels and filesystem metadata before linting with Podman’s `--rootfs` mode. PRs boot this disposable tree over virtiofs with QEMU. The guest reports the runtime checks over serial. Local `just boot-test` still uses bcvk.
 
-Renovate tracks the `virt-firmware` PyPI version and the bcvk release and checksum together with the workflow. Build-labeled PRs use a disposable OVMF variable store and the public module certificate to check the enrollment command. Signed builds also boot the actual EFI chain.
+On main, the installer reads the same OCI layout that Skopeo publishes with zstd compression. The Secure Boot probe and install test run concurrently against the same image with separate disks and firmware. Both must pass before publishing.
+
+Renovate tracks the `virt-firmware` PyPI version in the workflow. Build-labeled PRs use a disposable OVMF variable store and the public module certificate to check the enrollment command. Signed builds also boot the actual EFI chain.
 
 ## Secrets & Variables
 

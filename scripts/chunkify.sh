@@ -63,6 +63,7 @@ PY
 
 source scripts/pack-image.sh
 pack_image "$MERGED" "$OUTPUT_DIR" --config-str "$CONFIG"
+import_image "$OUTPUT_DIR"
 $SUDO_CMD podman tag "$NEW_ID" "$image_ref"
 
 if [[ "${BUILD_CHUNKIFY_COPY_TO_USER:-0}" == "1" && -n "$SUDO_CMD" ]]; then

@@ -34,13 +34,22 @@ cleanup() {
 }
 trap cleanup EXIT
 cd "$tmp"
-cid=$("${podman[@]}" create --pull=never "$image")
+target=(--pull=never "$image")
+if [[ $image == /* ]]; then
+    target=(--rootfs "$image:O")
+else
+    cid=$("${podman[@]}" create --pull=never "$image")
+fi
 copy() {
-    "${podman[@]}" cp "$cid:/usr/lib/$1" - | tar -xOf - >"$2"
+    if [[ -n $cid ]]; then
+        "${podman[@]}" cp "$cid:/usr/lib/$1" - | tar -xOf - >"$2"
+    else
+        "${podman[@]}" run --rm --network=none "${target[@]}" cat "/usr/lib/$1" >"$2"
+    fi
     test -s "$2"
 }
 # shellcheck disable=SC2016
-kernel=$("${podman[@]}" run --rm --pull=never --network=none --entrypoint /bin/sh "$image" \
+kernel=$("${podman[@]}" run --rm --network=none --entrypoint /bin/sh "${target[@]}" \
     -ec 'set -- /usr/lib/modules/*/vmlinuz; test "$#" = 1; echo "${1#/usr/lib/}"')
 mkdir -p esp/EFI/BOOT esp/loader/entries root/sys
 copy "$kernel" esp/vmlinuz

@@ -11,7 +11,10 @@ pack_image() {
         "$CHUNKAH_REF" build --max-layers 120 --prune /sysroot/ \
         "$@" --label ostree.commit- --label ostree.final-diffid- \
         --output oci:/chunkah-output/image
+}
 
+import_image() {
+    local output=$1
     echo "==> Importing rechunked OCI image..."
     NEW_ID=$($SUDO_CMD podman pull --quiet "oci:${output}/image")
     NEW_ID=${NEW_ID#sha256:}
