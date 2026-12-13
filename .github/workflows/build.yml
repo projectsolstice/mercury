@@ -231,51 +231,13 @@ jobs:
         run: just bst build oci/mercury.bst
 
       - name: Wait for disk cleanup
+        timeout-minutes: 5
         run: |
           if [ -f "${RUNNER_TEMP}/disk-cleanup.pid" ]; then
             pid=$(cat "${RUNNER_TEMP}/disk-cleanup.pid")
             while kill -0 "$pid" 2>/dev/null; do sleep 1; done
           fi
           df -h /
-
-      # KVM is available on hosted runners. Start installing VM tooling in the
-      # background so it overlaps with export, cache cleanup, and chunkify.
-      # Main runs unified install-test (QEMU + OVMF only); PRs run fast
-      # ephemeral boot-test (which also needs virtiofsd + pinned bcvk).
-      - name: Install VM tooling (async)
-        env:
-          BCVK_VERSION: v0.22.0
-          BCVK_SHA256: eb72198c0d36fab75bfcadbb6794a87afa6f496a4da6b1b34d27728243fa6474
-        run: |
-          nohup bash -c '
-            set -euo pipefail
-            if [ "${SIGN:-false}" = "true" ]; then
-              pkgs=(qemu-system-x86 ovmf busybox-static cpio dosfstools mtools python3-venv)
-            else
-              pkgs=(qemu-system-x86 virtiofsd ovmf)
-            fi
-            for i in 1 2 3; do
-              sudo apt-get update && sudo apt-get install -y "${pkgs[@]}" && break
-              [ "$i" = 3 ] && exit 1 || sleep 10
-            done
-            if [ "${SIGN:-false}" != "true" ]; then
-              tarball="${RUNNER_TEMP}/bcvk.tar.gz"
-              curl -fsSL --retry 3 -o "$tarball" \
-                "https://github.com/bootc-dev/bcvk/releases/download/${BCVK_VERSION}/bcvk-x86_64-unknown-linux-gnu.tar.gz"
-              echo "${BCVK_SHA256}  ${tarball}" | sha256sum -c -
-              tar -xzf "$tarball" -C "${RUNNER_TEMP}"
-              sudo install -m755 "${RUNNER_TEMP}/bcvk-x86_64-unknown-linux-gnu" /usr/local/bin/bcvk
-              bcvk --version
-              # bcvk entrypoint bind-mounts /run inside its container. Ubuntu
-              # confines podman containers with AppArmor containers-default
-              # profile, whose silent `deny mount` makes that fail with EACCES.
-              sudo mkdir -p /etc/containers/containers.conf.d
-              printf "[containers]\napparmor_profile = \"unconfined\"\n" \
-                | sudo tee /etc/containers/containers.conf.d/50-bcvk-apparmor.conf
-            fi
-            touch "${RUNNER_TEMP}/vm-tooling.ok"
-          ' </dev/null >"${RUNNER_TEMP}/vm-tooling.log" 2>&1 &
-          echo $! > "${RUNNER_TEMP}/vm-tooling.pid"
 
       # Export directly from the local BuildStream CAS populated above (no
       # localhost proxy needed). Keep the Secure Boot key present until export
@@ -297,26 +259,23 @@ jobs:
 
       # Reclaim the CAS while Chunkah works on the independent Podman image.
       # Finish cleanup before the install test allocates both 30 GiB disks.
-      - name: Chunkify and lint image
+      - name: Chunkify, lint and prepare VM tests
+        timeout-minutes: 30
+        env:
+          BCVK_VERSION: v0.22.0
+          BCVK_SHA256: eb72198c0d36fab75bfcadbb6794a87afa6f496a4da6b1b34d27728243fa6474
+          # renovate: datasource=pypi depName=virt-firmware
+          VIRT_FIRMWARE_VERSION: "26.12"
         run: |
           just cache-proxy stop
           sudo rm -rf "${HOME}/.cache/buildstream" "${RUNNER_TEMP}/cache-proxy" &
           cleanup=$!
+          bash scripts/vm/setup-ci.sh &
+          tooling=$!
           just chunkify "localhost/${IMAGE_NAME}:latest"
           BUILD_IMAGE_NAME="${IMAGE_NAME}" just lint
           wait "$cleanup"
-
-      - name: Wait for VM tooling
-        run: |
-          if [ -f "${RUNNER_TEMP}/vm-tooling.pid" ]; then
-            pid=$(cat "${RUNNER_TEMP}/vm-tooling.pid")
-            while kill -0 "$pid" 2>/dev/null; do sleep 1; done
-          fi
-          if [ ! -f "${RUNNER_TEMP}/vm-tooling.ok" ]; then
-            echo "::error::Async VM tooling installation failed:"
-            cat "${RUNNER_TEMP}/vm-tooling.log" || true
-            exit 1
-          fi
+          wait "$tooling"
 
       # PR builds run the fast ephemeral boot-test (~1.5m). Main/dispatch runs
       # the unified install-test below, which exercises real unencrypted + LUKS2
@@ -337,17 +296,11 @@ jobs:
         env:
           INSTALL_TEST_TIMEOUT: "600"
         run: |
-          (
-            set -e
-            python3 -m venv "${RUNNER_TEMP}/firmware"
-            source "${RUNNER_TEMP}/firmware/bin/activate"
-            python -m pip install virt-firmware==26.12
-            ROOTFUL=1 timeout 5m bash scripts/secure_boot_test.sh "localhost/${IMAGE_NAME}:latest"
-          ) &
+          PATH="${RUNNER_TEMP}/firmware/bin:$PATH" ROOTFUL=1 timeout 5m bash scripts/secure_boot_test.sh "localhost/${IMAGE_NAME}:latest" &
           probe=$!
           status=0
-          just install-test || status=$?
-          wait "$probe" || status=$?
+          just install-test || { status=$?; echo "::error::Installation test failed ($status)"; }
+          wait "$probe" || { status=$?; echo "::error::Secure Boot probe failed ($status)"; }
           rm -f install-test.raw
           exit "$status"
 

@@ -34,3 +34,24 @@ class GuestTests(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("FAIL greetd", result.stdout)
         self.assertIn("PASS homed-lifecycle", result.stdout)
+
+
+class FirmwareToolingTests(unittest.TestCase):
+    def check_tooling(self, command):
+        return subprocess.run(["bash", "-euc", """
+            export OVMF_CODE=/dev/null OVMF_VARS=/dev/null
+            openssl() { :; }
+            virt-fw-vars() {
+                [[ $1 == -i && $2 == /dev/null && $3 == -o &&
+                   $5 == --enroll-microsoft && $6 == --sb && $7 == --add-mok ]]
+                """ + command + """
+            }
+            source scripts/secure_boot_test.sh --check-tooling
+        """], cwd=ROOT, capture_output=True, text=True)
+
+    def test_probe_requires_a_written_variable_store(self):
+        result = self.check_tooling('echo fixture > "$4"')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        for command in ("return 0", "return 1"):
+            with self.subTest(command=command):
+                self.assertNotEqual(self.check_tooling(command).returncode, 0)

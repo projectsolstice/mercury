@@ -5,6 +5,21 @@ set -euo pipefail
 image=${1:?supply a signed local Podman image}
 code=${OVMF_CODE:-/usr/share/OVMF/OVMF_CODE_4M.secboot.fd}
 template=${OVMF_VARS:-/usr/share/OVMF/OVMF_VARS_4M.fd}
+prepare_vars() {
+    local output=$1
+    shift
+    virt-fw-vars -i "$template" -o "$output" --enroll-microsoft --sb "$@"
+    test -s "$output"
+}
+mok_guid=605dab50-e046-4300-abb6-3dd810dd8b23
+if [[ $image == --check-tooling ]]; then
+    [[ -r $code && -r $template ]] || { echo "Missing OVMF pair: $code / $template" >&2; exit 1; }
+    tmp=$(mktemp -d)
+    trap 'rm -rf "$tmp"' EXIT
+    openssl x509 -in files/boot-keys/modules/linux-module-cert.crt -outform DER -out "$tmp/test.der"
+    prepare_vars "$tmp/test.fd" --add-mok "$mok_guid" "$tmp/test.der"
+    exit 0
+fi
 podman=(podman)
 qemu=(timeout 40 qemu-system-x86_64)
 if [[ ${ROOTFUL:-0} == 1 ]]; then
@@ -59,7 +74,7 @@ mcopy -i esp.img -s esp/* ::/
 for mode in enrolled untrusted modified; do
     args=()
     if [[ $mode != untrusted ]]; then
-        args=(--add-mok 605dab50-e046-4300-abb6-3dd810dd8b23 mok.der)
+        args=(--add-mok "$mok_guid" mok.der)
     fi
     if [[ $mode == modified ]]; then
         # Change one byte in the signed payload, leaving the PE headers intact.
@@ -73,7 +88,7 @@ PYTHON
         mcopy -o -i esp.img esp/vmlinuz ::/vmlinuz
     fi
     echo "Testing Secure Boot ($mode)"
-    virt-fw-vars -i "$template" -o "$mode.fd" --enroll-microsoft --sb "${args[@]}"
+    prepare_vars "$mode.fd" "${args[@]}"
     rc=0
     "${qemu[@]}" -enable-kvm -machine q35,smm=on -cpu host -m 1024 \
         -global driver=cfi.pflash01,property=secure,value=on \

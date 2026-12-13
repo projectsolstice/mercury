@@ -49,6 +49,7 @@
       "matchDepNames": [
         "registry.gitlab.com/freedesktop-sdk/infrastructure/freedesktop-sdk-docker-images/bst2",
         "bootc-dev/bcvk",
+        "virt-firmware",
         "ghcr.io/sigstore/cosign/cosign"
       ],
       "addLabels": ["build"],
