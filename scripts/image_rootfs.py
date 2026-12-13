@@ -157,8 +157,9 @@ def verify(root, metadata):
         for key, value in attrs.items():
             if os.getxattr(path, key, follow_symlinks=False).hex() != value:
                 raise ValueError(f"import changed {key}: {rel}")
-    if not seen:
-        raise ValueError("empty rootfs metadata")
+    for name in ("dev", "proc", "sys", "run"):
+        if "/" + name not in seen or not stat.S_ISDIR((root / name).lstat().st_mode):
+            raise ValueError(f"missing boot mount point: /{name}")
     print(f"Verified {len(seen)} imported filesystem entries")
 
 

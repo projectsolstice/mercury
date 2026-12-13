@@ -44,6 +44,10 @@ $SUDO_CMD bcvk ephemeral run -d -K \
     --vcpus "${vm_cpus}" \
     --name "$VM_NAME" \
     --log-dir "journal,console=${LOG_DIR}/" \
+    --karg console=tty0 \
+    --karg console=ttyS0 \
+    --karg systemd.show_status=true \
+    --karg systemd.log_target=console \
     --karg systemd.ssh_listen=22 \
     --karg mercury.oobe=0 \
     --karg vga=791 \

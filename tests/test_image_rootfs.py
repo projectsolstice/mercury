@@ -19,6 +19,8 @@ class RootfsTests(unittest.TestCase):
         self.root = self.bundle / "rootfs"
         self.upper = self.bundle / "boot-layer"
         (self.root / "usr/lib").mkdir(parents=True)
+        for name in ("dev", "proc", "sys", "run"):
+            (self.root / name).mkdir()
         self.release = self.root / "usr/lib/os-release"
         self.release.write_text('VERSION_ID="0"\nIMAGE_VERSION="0"\n')
         self.owners = self.bundle / "ownership.tsv"
@@ -68,6 +70,12 @@ class RootfsTests(unittest.TestCase):
             image.verify(self.root, meta)
         self.release.chmod(0o777)
         with self.metadata.open() as meta, self.assertRaisesRegex(ValueError, "ownership"):
+            image.verify(self.root, meta)
+
+    def test_missing_mount_target_fails_before_boot(self):
+        (self.root / "sys").rmdir()
+        self.merge()
+        with self.metadata.open() as meta, self.assertRaisesRegex(ValueError, "/sys"):
             image.verify(self.root, meta)
 
     def test_preserve_hardlinks(self):

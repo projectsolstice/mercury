@@ -37,6 +37,9 @@ config:
          --initscripts /initial_scripts \
          --seed "%{sysroot-seed}" \
          --noroot --noboot --nodepmod >/dev/null
+    # The initramfs switches into a read-only root. Provide mount targets
+    # explicitly now that no intermediate Podman RUN creates them for us.
+    - mkdir -p %{rootfs}/dev %{rootfs}/proc %{rootfs}/sys %{rootfs}/run
     - systemd-sysusers --root %{rootfs}
     - glib-compile-schemas %{rootfs}/usr/share/glib-2.0/schemas
     - |
