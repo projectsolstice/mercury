@@ -501,7 +501,8 @@ exit 0
         udev = (
             ROOT / "files/system/shared/usr/lib/udev/rules.d/80-mercury-power.rules"
         ).read_text()
-        self.assertIn('ATTR{bInterfaceClass}!="03"', udev)
+        self.assertNotIn('SUBSYSTEM=="usb"', udev)
+        self.assertIn('SUBSYSTEM=="pci"', udev)
         self.assertIn('RUN+="/usr/libexec/mercury/power-tune"', udev)
 
         link = (
@@ -548,13 +549,11 @@ exit 0
             (acad / "type").write_text("Mains\n", encoding="utf-8")
             (acad / "online").write_text("0\n", encoding="utf-8")
 
-            nmi = proc_root / "sys/kernel/nmi_watchdog"
             laptop = proc_root / "sys/vm/laptop_mode"
             wb = proc_root / "sys/vm/dirty_writeback_centisecs"
             exp = proc_root / "sys/vm/dirty_expire_centisecs"
-            hda = sys_root / "module/snd_hda_intel/parameters/power_save"
             aspm = sys_root / "module/pcie_aspm/parameters/policy"
-            for p in (nmi, laptop, wb, exp, hda, aspm):
+            for p in (laptop, wb, exp, aspm):
                 p.parent.mkdir(parents=True, exist_ok=True)
                 p.write_text("", encoding="utf-8")
 
@@ -565,11 +564,9 @@ exit 0
             }
             # Battery mode
             subprocess.run([str(script)], env=env, check=True)
-            self.assertEqual(nmi.read_text().strip(), "0")
             self.assertEqual(laptop.read_text().strip(), "5")
             self.assertEqual(wb.read_text().strip(), "6000")
             self.assertEqual(exp.read_text().strip(), "6000")
-            self.assertEqual(hda.read_text().strip(), "1")
             self.assertEqual(aspm.read_text().strip(), "powersupersave")
 
             # AC mode
@@ -578,7 +575,6 @@ exit 0
             self.assertEqual(laptop.read_text().strip(), "0")
             self.assertEqual(wb.read_text().strip(), "1500")
             self.assertEqual(exp.read_text().strip(), "3000")
-            self.assertEqual(hda.read_text().strip(), "10")
             self.assertEqual(aspm.read_text().strip(), "default")
 
 

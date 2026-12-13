@@ -1,6 +1,7 @@
 #!/usr/bin/bash
 # Apply AC vs. battery idle-power tuning without conflicting with
 # power-profiles-daemon (which owns CPU governor / EPP / platform_profile).
+# Static defaults (nmi_watchdog, audio/Wi-Fi modprobe) live in kargs/sysctl/modprobe.d.
 # Supports MERCURY_SYS_ROOT and MERCURY_PROC_ROOT overrides for unit testing.
 set -euo pipefail
 
@@ -37,14 +38,11 @@ if [[ "$found_mains" -eq 0 ]]; then
 	on_ac=1
 fi
 
-write_if_exists "$PROC/sys/kernel/nmi_watchdog" "0"
-
 if [[ "$on_ac" -eq 0 ]]; then
-	# Battery: maximize NVMe PS4 / PCIe L1.2 / audio codec sleep residency.
+	# Battery: maximize NVMe PS4 / PCIe L1.2 sleep residency.
 	write_if_exists "$PROC/sys/vm/laptop_mode" "5"
 	write_if_exists "$PROC/sys/vm/dirty_writeback_centisecs" "6000"
 	write_if_exists "$PROC/sys/vm/dirty_expire_centisecs" "6000"
-	write_if_exists "$SYS/module/snd_hda_intel/parameters/power_save" "1"
 	aspm="$SYS/module/pcie_aspm/parameters/policy"
 	if [[ -w "$aspm" ]]; then
 		printf '%s\n' "powersupersave" > "$aspm" 2>/dev/null \
@@ -52,10 +50,9 @@ if [[ "$on_ac" -eq 0 ]]; then
 			|| true
 	fi
 else
-	# AC: keep writeback and audio snappy while keeping idle hygiene.
+	# AC: keep writeback and PCIe link latency snappy.
 	write_if_exists "$PROC/sys/vm/laptop_mode" "0"
 	write_if_exists "$PROC/sys/vm/dirty_writeback_centisecs" "1500"
 	write_if_exists "$PROC/sys/vm/dirty_expire_centisecs" "3000"
-	write_if_exists "$SYS/module/snd_hda_intel/parameters/power_save" "10"
 	write_if_exists "$SYS/module/pcie_aspm/parameters/policy" "default"
 fi
