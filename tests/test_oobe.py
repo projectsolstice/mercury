@@ -210,16 +210,20 @@ class TestOobeFinish(unittest.TestCase):
     def test_completes_oobe_and_clears_active_marker(self) -> None:
         (self.run_dir / "oobe-active").write_text("", encoding="utf-8")
         (self.homed_dir / "sid.identity").write_text("{}", encoding="utf-8")
+        handoff = self.root / "install-handoff.json"
+        handoff.write_text('{"installed_from_live": true}\n', encoding="utf-8")
         res = oobe_finish.finish_oobe(
             state_dir=self.state_dir,
             run_dir=self.run_dir,
             homed_dir=self.homed_dir,
             passwd_path=self.passwd,
+            handoff_file=handoff,
             require_root=False,
         )
         self.assertEqual(res["status"], "complete")
         self.assertTrue((self.state_dir / "oobe-complete").is_file())
         self.assertFalse((self.run_dir / "oobe-active").exists())
+        self.assertFalse(handoff.exists())
 
     def test_optional_tpm2_and_secure_boot_enrollment(self) -> None:
         (self.run_dir / "oobe-active").write_text("", encoding="utf-8")
@@ -271,11 +275,13 @@ class TestGreetdIpcAndRouting(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             sock_path = os.path.join(td, "greetd.sock")
             seen: list[dict[str, object]] = []
+            ready = threading.Event()
 
             def server() -> None:
                 with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as srv:
                     srv.bind(sock_path)
                     srv.listen(1)
+                    ready.set()
                     conn, _ = srv.accept()
                     with conn:
                         for reply in (
@@ -292,11 +298,7 @@ class TestGreetdIpcAndRouting(unittest.TestCase):
 
             t = threading.Thread(target=server, daemon=True)
             t.start()
-            # Wait briefly for socket bind
-            for _ in range(50):
-                if os.path.exists(sock_path):
-                    break
-                t.join(0.01)
+            self.assertTrue(ready.wait(timeout=2), "greetd test server failed to listen")
 
             oobe_tui.greetd_login("sid", "hunter2", sock_path=sock_path)
             t.join(timeout=2)
