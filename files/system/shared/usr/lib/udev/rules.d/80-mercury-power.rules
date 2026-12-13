@@ -1,0 +1,16 @@
+# Hardware runtime power management and dynamic AC/battery tuning for Mercury.
+# CPU governor/EPP is intentionally left to power-profiles-daemon.
+
+# Enable runtime PM (D3cold/autosuspend) for PCI and I2C devices.
+ACTION=="add", SUBSYSTEM=="pci", TEST=="power/control", ATTR{power/control}="auto"
+ACTION=="add", SUBSYSTEM=="i2c", TEST=="power/control", ATTR{power/control}="auto"
+
+# Enable USB autosuspend for non-HID devices (cameras, fingerprint readers,
+# card readers, hubs) while keeping HID keyboards/mice responsive.
+ACTION=="add", SUBSYSTEM=="usb", TEST=="power/control", ATTR{bInterfaceClass}!="03", ATTR{power/control}="auto"
+
+# Enable SATA Aggressive Link Power Management (ALPM) with DIPM.
+ACTION=="add", SUBSYSTEM=="scsi_host", KERNEL=="host*", TEST=="link_power_management_policy", ATTR{link_power_management_policy}="med_power_with_dipm"
+
+# Re-apply AC vs. battery tuning whenever external power changes.
+ACTION=="change", SUBSYSTEM=="power_supply", ENV{POWER_SUPPLY_TYPE}=="Mains", RUN+="/usr/libexec/mercury/power-tune"

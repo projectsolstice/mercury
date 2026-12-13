@@ -1,4 +1,5 @@
 # Applied by bootc on fresh installs and reconciled on upgrades while
 # preserving machine-local kernel arguments.
 # Keep `quiet` before `loglevel=3` so `loglevel=3` overrides quiet's default 4.
-kargs = ["quiet", "splash", "loglevel=3", "rd.udev.log_level=3"]
+# `nmi_watchdog=0` disables periodic per-core NMI interrupts from early boot.
+kargs = ["quiet", "splash", "loglevel=3", "rd.udev.log_level=3", "nmi_watchdog=0"]

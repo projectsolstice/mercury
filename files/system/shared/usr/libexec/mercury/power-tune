@@ -1,0 +1,61 @@
+#!/usr/bin/bash
+# Apply AC vs. battery idle-power tuning without conflicting with
+# power-profiles-daemon (which owns CPU governor / EPP / platform_profile).
+# Supports MERCURY_SYS_ROOT and MERCURY_PROC_ROOT overrides for unit testing.
+set -euo pipefail
+
+SYS="${MERCURY_SYS_ROOT:-/sys}"
+PROC="${MERCURY_PROC_ROOT:-/proc}"
+
+write_if_exists() {
+	local path="$1"
+	local value="$2"
+	if [[ -w "$path" ]]; then
+		printf '%s\n' "$value" > "$path" 2>/dev/null || true
+	fi
+}
+
+on_ac=1
+found_mains=0
+for supply in "$SYS"/class/power_supply/*; do
+	[[ -d "$supply" ]] || continue
+	[[ -r "$supply/type" && -r "$supply/online" ]] || continue
+	read -r stype < "$supply/type" || continue
+	if [[ "$stype" == "Mains" ]]; then
+		found_mains=1
+		read -r online < "$supply/online" || continue
+		if [[ "$online" == "1" ]]; then
+			on_ac=1
+			break
+		fi
+		on_ac=0
+	fi
+done
+
+# Desktops without a Mains supply stay on AC defaults.
+if [[ "$found_mains" -eq 0 ]]; then
+	on_ac=1
+fi
+
+write_if_exists "$PROC/sys/kernel/nmi_watchdog" "0"
+
+if [[ "$on_ac" -eq 0 ]]; then
+	# Battery: maximize NVMe PS4 / PCIe L1.2 / audio codec sleep residency.
+	write_if_exists "$PROC/sys/vm/laptop_mode" "5"
+	write_if_exists "$PROC/sys/vm/dirty_writeback_centisecs" "6000"
+	write_if_exists "$PROC/sys/vm/dirty_expire_centisecs" "6000"
+	write_if_exists "$SYS/module/snd_hda_intel/parameters/power_save" "1"
+	aspm="$SYS/module/pcie_aspm/parameters/policy"
+	if [[ -w "$aspm" ]]; then
+		printf '%s\n' "powersupersave" > "$aspm" 2>/dev/null \
+			|| printf '%s\n' "powersave" > "$aspm" 2>/dev/null \
+			|| true
+	fi
+else
+	# AC: keep writeback and audio snappy while keeping idle hygiene.
+	write_if_exists "$PROC/sys/vm/laptop_mode" "0"
+	write_if_exists "$PROC/sys/vm/dirty_writeback_centisecs" "1500"
+	write_if_exists "$PROC/sys/vm/dirty_expire_centisecs" "3000"
+	write_if_exists "$SYS/module/snd_hda_intel/parameters/power_save" "10"
+	write_if_exists "$SYS/module/pcie_aspm/parameters/policy" "default"
+fi
