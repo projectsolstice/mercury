@@ -3,29 +3,38 @@ set -euo pipefail
 
 ELEMENT="oci/mercury.bst"
 echo "==> Exporting OCI image ($ELEMENT → $image)..."
-rm -rf .build-out
-just bst artifact checkout "$ELEMENT" --directory /src/.build-out
+# CI consumes the layout read-only. Keep the temporary checkout on the
+# same container mount as the CAS so BuildStream can hardlink large blobs.
+squash=(--squash-all)
+checkout=.build-out
+if [[ ${BUILD_EXPORT_FOR_CHUNKAH:-0} == 1 ]]; then
+    squash=()
+    cache="$HOME/.cache/buildstream"
+    scratch=$(mktemp -d "$cache/mercury-export.XXXXXXXX")
+    trap 'rm -rf -- "$scratch"' EXIT
+    checkout="$scratch/image"
+    just bst artifact checkout "$ELEMENT" --hardlinks \
+        --directory "/root/.cache/buildstream/${scratch##*/}/image"
+else
+    rm -rf "$checkout"
+    just bst artifact checkout "$ELEMENT" --directory "/src/$checkout"
+fi
 
-MANIFEST=.build-out/.mercury/ownership.tsv
+MANIFEST="$checkout/.mercury/ownership.tsv"
 [[ -f "$MANIFEST" && ! -L "$MANIFEST" ]] || { echo "ERROR: missing $MANIFEST" >&2; exit 1; }
 mkdir -p .build-ownership
 cp --no-dereference "$MANIFEST" .build-ownership/pending.tsv
 
 echo "==> Loading OCI image..."
-IMAGE_ID=$($SUDO_CMD podman pull -q oci:.build-out)
+IMAGE_ID=$($SUDO_CMD podman pull -q "oci:$checkout")
 IMAGE_ID=${IMAGE_ID#sha256:}
-rm -rf .build-out
+rm -rf "$checkout"
 
 DATE_TAG="$(date -u +%Y%m%d)"
 labels=(--label "org.opencontainers.image.version=${OCI_IMAGE_VERSION:-$DATE_TAG}")
 [[ -n $OCI_IMAGE_CREATED ]] && labels+=(--label "org.opencontainers.image.created=$OCI_IMAGE_CREATED")
 [[ -n $OCI_IMAGE_REVISION ]] && labels+=(--label "org.opencontainers.image.revision=$OCI_IMAGE_REVISION")
 
-# Local exports stay squashed. CI immediately rechunks the merged rootfs.
-squash=()
-if [[ ${BUILD_EXPORT_SQUASH:-1} == 1 ]]; then
-    squash=(--squash-all)
-fi
 # Stamp VERSION_ID/IMAGE_VERSION and preserve /usr/lib mtimes for Chunkah layer reuse.
 $SUDO_CMD podman build --pull=never --security-opt label=type:unconfined_t \
     "${squash[@]}" "${labels[@]}" --iidfile .build-ownership/final-image-id \

@@ -251,7 +251,7 @@ jobs:
           BUILD_IMAGE_NAME: ${{ env.IMAGE_NAME }}
           BUILD_SECURE_BOOT_SIGNING: ${{ env.SIGN }}
           # Chunkah replaces all layers immediately after export.
-          BUILD_EXPORT_SQUASH: '0'
+          BUILD_EXPORT_FOR_CHUNKAH: '1'
           OCI_IMAGE_REVISION: ${{ github.sha }}
         run: just export
 
@@ -274,7 +274,7 @@ jobs:
           cleanup=$!
           bash scripts/vm/setup-ci.sh &
           tooling=$!
-          just chunkify "localhost/${IMAGE_NAME}:latest"
+          BUILD_CHUNKIFY_METACOPY=1 just chunkify "localhost/${IMAGE_NAME}:latest"
           BUILD_IMAGE_NAME="${IMAGE_NAME}" just lint
           wait "$cleanup"
           wait "$tooling"

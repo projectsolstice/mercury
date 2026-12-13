@@ -76,6 +76,10 @@ class AppendLayerTests(unittest.TestCase):
         cfg = _read_blob(self.output, mf["config"])
         digest = "sha256:" + hashlib.sha256(self.layer.read_bytes()).hexdigest()
 
+        for layer in mf["layers"]:
+            blob = self.output / "blobs/sha256" / layer["digest"].split(":")[1]
+            self.assertEqual(blob.stat().st_size, layer["size"])
+            self.assertEqual("sha256:" + hashlib.sha256(blob.read_bytes()).hexdigest(), layer["digest"])
         self.assertEqual(mf["layers"][:-1], base_mf["layers"])
         self.assertEqual(mf["layers"][-1]["digest"], digest)
         self.assertEqual(cfg["rootfs"]["diff_ids"], base_cfg["rootfs"]["diff_ids"] + [digest])
@@ -95,6 +99,18 @@ class AppendLayerTests(unittest.TestCase):
         blob.write_bytes(blob.read_bytes() + b"\0")
         with self.assertRaisesRegex(ValueError, "does not match its digest"):
             append.append_layer(self.base, self.layer, self.output, "Boot layer")
+
+        self.assertEqual(list((self.output / "blobs/sha256").iterdir()), [])
+        self.assertFalse((self.output / "index.json").exists())
+
+    def test_multi_block_layer_copy(self):
+        data = b"large layer" * 200000
+        self.layer.write_bytes(data)
+        desc = append.append_layer(self.base, self.layer, self.output, "Boot layer")
+        layer = _read_blob(self.output, desc)["layers"][-1]
+        self.assertEqual(layer["size"], len(data))
+        self.assertEqual(layer["digest"], "sha256:" + hashlib.sha256(data).hexdigest())
+        self.assertEqual(append._blob(self.output, layer["digest"]).read_bytes(), data)
 
     def test_upper_tree_checks_and_manifest_merge(self):
         upper = self.tmp / "upper"

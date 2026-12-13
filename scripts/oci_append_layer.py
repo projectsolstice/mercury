@@ -8,7 +8,6 @@ import hashlib
 import json
 import os
 import re
-import shutil
 import sys
 import tarfile
 import tempfile
@@ -28,12 +27,21 @@ def _blob(layout: Path, digest: str) -> Path:
     return layout / "blobs/sha256" / digest.removeprefix("sha256:")
 
 
-def _sha256(path: Path) -> str:
+def _copy_layer(source: Path, output: Path, expected: str | None = None) -> str:
+    """Hash the bytes as they are copied and publish only a verified blob."""
+    blobs = output / "blobs/sha256"
     digest = hashlib.sha256()
-    with path.open("rb") as source:
-        while block := source.read(1024 * 1024):
-            digest.update(block)
-    return digest.hexdigest()
+    with tempfile.TemporaryDirectory(dir=blobs) as scratch:
+        staged = Path(scratch) / "layer"
+        with source.open("rb") as src, staged.open("wb") as dst:
+            while block := src.read(1024 * 1024):
+                digest.update(block)
+                dst.write(block)
+        actual = "sha256:" + digest.hexdigest()
+        if expected is not None and actual != expected:
+            _fail(f"base layer does not match its digest: {expected}")
+        staged.replace(_blob(output, actual))
+    return actual
 
 
 def _read_blob(layout: Path, descriptor: dict[str, Any]) -> dict[str, Any]:
@@ -107,18 +115,17 @@ def append_layer(base: Path, layer_tar: Path, output: Path, comment: str) -> dic
 
     (output / "blobs/sha256").mkdir(parents=True, exist_ok=True)
     for layer in layers:
-        source = _blob(base, layer["digest"])
-        if _sha256(source) != layer["digest"].removeprefix("sha256:"):
-            _fail(f"base layer does not match its digest: {layer['digest']}")
-        shutil.copyfile(source, _blob(output, layer["digest"]))
+        _copy_layer(_blob(base, layer["digest"]), output, layer["digest"])
 
-    layer_digest = _sha256(layer_tar)
-    dest = output / "blobs/sha256" / layer_digest
-    shutil.copyfile(layer_tar, dest)
-    new_layer = {"mediaType": LAYER_MEDIA_TYPE, "digest": "sha256:" + layer_digest, "size": dest.stat().st_size}
+    layer_digest = _copy_layer(layer_tar, output)
+    new_layer = {
+        "mediaType": LAYER_MEDIA_TYPE,
+        "digest": layer_digest,
+        "size": _blob(output, layer_digest).stat().st_size,
+    }
 
     new_config = copy.deepcopy(config)
-    new_config["rootfs"]["diff_ids"] = diff_ids + ["sha256:" + layer_digest]
+    new_config["rootfs"]["diff_ids"] = diff_ids + [layer_digest]
     new_config["history"] = list(config.get("history", [])) + [{"comment": comment}]
     config_desc = _write_blob(output, json.dumps(new_config).encode(), manifest["config"]["mediaType"])
 
