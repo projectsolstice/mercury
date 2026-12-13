@@ -28,7 +28,7 @@ class SystemDefaultsTests(unittest.TestCase):
         preinstall_idx = text.index("flatpak preinstall --system -y --noninteractive")
         self.assertLess(add_idx, preinstall_idx)
         apps = configparser.ConfigParser()
-        apps.read(ROOT / "files/oci/mercury-flatpak/preinstall.d/mercury.preinstall")
+        apps.read(ROOT / "files/system/shared/usr/share/flatpak/preinstall.d/mercury.preinstall")
         self.assertEqual(apps["Flatpak Preinstall io.github.kolunmi.Bazaar"]["Branch"], "stable")
 
     def test_oo7_daemon_enabled_in_user_default_target(self):
