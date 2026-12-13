@@ -6,7 +6,11 @@ image=${1:?supply a signed local Podman image}
 code=${OVMF_CODE:-/usr/share/OVMF/OVMF_CODE_4M.secboot.fd}
 template=${OVMF_VARS:-/usr/share/OVMF/OVMF_VARS_4M.fd}
 podman=(podman)
-if [[ ${ROOTFUL:-0} == 1 ]]; then podman=(sudo podman); fi
+qemu=(timeout 40 qemu-system-x86_64)
+if [[ ${ROOTFUL:-0} == 1 ]]; then
+    podman=(sudo podman)
+    qemu=(sudo timeout 40 qemu-system-x86_64)
+fi
 tmp=$(mktemp -d)
 cid=
 cleanup() {
@@ -71,7 +75,7 @@ PYTHON
     echo "Testing Secure Boot ($mode)"
     virt-fw-vars -i "$template" -o "$mode.fd" --enroll-microsoft --sb "${args[@]}"
     rc=0
-    timeout 40 qemu-system-x86_64 -enable-kvm -machine q35,smm=on -cpu host -m 1024 \
+    "${qemu[@]}" -enable-kvm -machine q35,smm=on -cpu host -m 1024 \
         -global driver=cfi.pflash01,property=secure,value=on \
         -drive "if=pflash,format=raw,readonly=on,file=$code" \
         -drive "if=pflash,format=raw,file=$mode.fd" -drive format=raw,file=esp.img,if=virtio,snapshot=on \

@@ -263,7 +263,7 @@ jobs:
           nohup bash -c '
             set -euo pipefail
             if [ "${SIGN:-false}" = "true" ]; then
-              pkgs=(qemu-system-x86 ovmf busybox-static cpio dosfstools mtools python3-venv acl)
+              pkgs=(qemu-system-x86 ovmf busybox-static cpio dosfstools mtools python3-venv)
             else
               pkgs=(qemu-system-x86 virtiofsd ovmf)
             fi
@@ -348,7 +348,6 @@ jobs:
           python3 -m venv "${RUNNER_TEMP}/firmware"
           source "${RUNNER_TEMP}/firmware/bin/activate"
           python -m pip install virt-firmware==26.12
-          sudo setfacl -m "u:$(id -un):rw" /dev/kvm
           ROOTFUL=1 bash scripts/secure_boot_test.sh "localhost/${IMAGE_NAME}:latest"
 
       - name: Install-test image (main)
