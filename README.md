@@ -22,7 +22,8 @@ maintainers.
   [Triton](https://github.com/projectsolstice/triton) desktop shell
 - System libraries and toolchain from `freedesktop-sdk`, desktop stack from
   `gnome-build-meta` (no RPMs, no Containerfile, no `dnf`)
-- Baseline `x86-64` builds that reuse GNOME OS and `freedesktop-sdk` caches
+- Baseline `x86-64` SDK builds reuse GNOME OS and `freedesktop-sdk` caches.
+  Niri and Triton use ThinLTO and require `x86-64-v3` on desktop and build hosts.
 - `systemd-boot`, Secure Boot signed, on bootc's composefs backend
 - Atomic image updates via `bootc`, pinned or rolled back by tag
 
