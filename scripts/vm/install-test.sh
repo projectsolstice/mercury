@@ -109,6 +109,8 @@ $SUDO_CMD podman run --rm --privileged --pid=host --ipc=host \
         install -m 0755 /run/mercury-install-verify.sh "$deploy/etc/mercury-install-verify.sh"
         install -m 0644 /run/mercury-install-verify.service "$deploy/etc/systemd/system/mercury-install-verify.service"
         ln -sf ../mercury-install-verify.service "$deploy/etc/systemd/system/graphical.target.wants/mercury-install-verify.service"
+        # Keep agetty from hanging up or resetting the verifier tty at login.
+        ln -sfn /dev/null "$deploy/etc/systemd/system/serial-getty@ttyS0.service"
         sync
     '
 $SUDO_CMD losetup -d "$lo"; lo=""
@@ -122,7 +124,9 @@ $SUDO_CMD qemu-system-x86_64 -enable-kvm -machine q35 -cpu host -m 4096 -smp 2 \
 qpid=$!
 
 deadline=$(( $(date +%s) + ${INSTALL_TEST_TIMEOUT:-600} ))
-while ! sed 's/\x1b\[[0-9;?]*[ -\/]*[@-~]//g' "$log" 2>/dev/null | grep -Eaq "MERCURY_INSTALL_VERIFY_PASS|MERCURY_INSTALL_VERIFY_FAIL"; do
+# Match the same raw markers here and below. With pipefail, grep -q can
+# otherwise make a successful match look like a failure when sed gets SIGPIPE.
+while ! grep -Eaq 'MERCURY_INSTALL_VERIFY_(PASS|FAIL)' "$log" 2>/dev/null; do
     if ! $SUDO_CMD kill -0 "$qpid" 2>/dev/null; then echo "FAIL: VM exited before verification completed" >&2; tail -80 "$log" >&2; exit 1; fi
     if [ "$(date +%s)" -ge "$deadline" ]; then echo "FAIL: verification did not finish in time" >&2; tail -80 "$log" >&2; exit 1; fi
     sleep 5
