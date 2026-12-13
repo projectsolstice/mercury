@@ -1975,7 +1975,8 @@ variables:
 
 environment:
   PKG_CONFIG_PATH: '%{libdisplay-info-libdir}/pkgconfig'
-  RUSTFLAGS: '-C link-arg=-Wl,-rpath,%{libdisplay-info-libdir}'
+  RUSTFLAGS: '-C target-cpu=x86-64-v3 -C link-arg=-Wl,-rpath,%{libdisplay-info-libdir}'
+  CARGO_PROFILE_RELEASE_LTO: thin
 
 config:
   build-commands:

@@ -1140,6 +1140,10 @@ depends:
 variables:
   strip-binaries: ""
 
+environment:
+  RUSTFLAGS: '%{rust_target_flags} -C target-cpu=x86-64-v3'
+  CARGO_PROFILE_RELEASE_LTO: thin
+
 config:
   build-commands:
   - cargo build --release --frozen --offline -p triton
