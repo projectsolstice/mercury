@@ -5,8 +5,10 @@ After=graphical.target greetd.service systemd-homed.service systemd-oomd.service
 [Service]
 Type=oneshot
 ExecStart=/bin/bash /etc/mercury-install-verify.sh
-StandardOutput=journal+console
-StandardError=journal+console
+# Send the result directly to the serial log polled by install-test.sh.
+TTYPath=/dev/ttyS0
+StandardOutput=tty
+StandardError=inherit
 
 [Install]
 WantedBy=graphical.target
