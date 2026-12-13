@@ -149,7 +149,7 @@ jobs:
           if [ ! -f "$RUNNER_TEMP/report.json" ]; then
             echo "::error::The updater wrote no report"; exit 1
           fi
-          python3 scripts/update_pr.py --report "$RUNNER_TEMP/report.json" --run-url "$RUN_URL"
+          python3 -m scripts.update_pr --report "$RUNNER_TEMP/report.json" --run-url "$RUN_URL"
 
       - name: Report failed updates
         if: steps.update.outputs.status != '0'

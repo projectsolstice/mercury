@@ -71,10 +71,10 @@ its metadata normalization, and records content, uid/gid, complete mode/mtime,
 xattrs (including `security.capability`), device major/minor numbers, and hardlink
 topology.
 
-`just export` verifies the known Podman squash transition (the empty `/sys`
-mountpoint), applies only the two export-time `os-release` substitutions while
-preserving all other metadata, then rebinds the exact mounted root to its
-immutable image ID. It writes a fakecap TSV under
+`just export` checks the empty `/sys` mountpoint and the two `os-release`
+substitutions created during squash. On SELinux hosts it accepts the mount
+root's exact label on previously unlabeled entries. Explicit labels must match.
+The final snapshot binds all metadata to the immutable image ID. It writes a fakecap TSV under
 `.build-ownership/<immutable-image-id>/`. `just chunkify` resolves the tag once
 and uses that immutable ID for both config and mounting. It rejects a stale or
 modified TSV by comparing its exact bytes with the image-bound sidecar, then
@@ -137,15 +137,12 @@ append and chunkify recipe tests. The recipe tests use `BST_RUNNER`, an
 executable checkout adapter, without rewriting the production Justfile: the
 runner receives the arguments to `just bst` unchanged.
 
-- `just test-ownership-buildstream` exercises the companion plugin with real,
-  isolated BuildStream artifacts. Run it when changing the plugin: it covers
-  local composition and a parent build inheriting a remotely cached companion
-  with `cache.storage-service` enabled, which proves that absent metadata
-  blobs are fetched without downloading rootfs payloads. It uses a disposable
-  local CAS server, not shared caches or remote execution workers.
-- `just test-ownership-export` exercises the real export recipe with Podman and
-  sudo inside a disposable container, substituting only BST checkout. It needs
-  locally cached bst2 and Fedora images and never changes host sudo policy.
+`just test-ownership` runs the real BuildStream and Podman fixtures. It checks
+local composition, remote ownership metadata retrieval without downloading
+rootfs payloads, and non-root export with private files. The sudo policy stays
+inside a disposable container. Cache the pinned bst2 image and
+`quay.io/fedora/fedora:42` locally, or set `EXPORT_FIXTURE_IMAGE` to another
+cached Fedora image for the export fixture.
 
 Repeated exports can change the Podman-created `/sys` directory's timestamp
 with no source change; chunkify pins it to `/usr`'s mtime so the layer that

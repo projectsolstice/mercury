@@ -67,8 +67,7 @@ verification commands.
 ## Building
 
 ```bash
-just build                     # Build oci/mercury.bst
-just export                    # Export the OCI image into podman
+just build                     # Build oci/mercury.bst and export to Podman
 just boot-test                 # Boot smoke test in an ephemeral VM
 just generate-bootable-image   # Install to bootable.raw (boot with: just boot-vm)
 ```

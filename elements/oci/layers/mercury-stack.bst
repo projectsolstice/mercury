@@ -7,12 +7,10 @@ depends:
   - oci/os-release.bst
 
   - freedesktop-sdk.bst:components/linux-firmware.bst
-  - kernel/ntsync-modules-load.bst
   # The kernel, modules and initramfs ship in the boot layer
   # (oci/layers/boot.bst), so this stack never depends on secure_boot_signing.
 
   - gnome-build-meta.bst:gnomeos-deps/bootc.bst
-  - boot/composefs-config.bst
   - freedesktop-sdk.bst:components/shadow.bst
   - freedesktop-sdk.bst:vm/config/sudo.bst
 

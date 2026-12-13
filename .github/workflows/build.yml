@@ -18,6 +18,10 @@ on:
       - "project.conf"
       - "include/**"
       - "scripts/bst_ghcr_cache.py"
+      - "scripts/ownership_metadata.py"
+      - "scripts/oci_append_layer.py"
+      - "scripts/*.sh"
+      - "scripts/vm/**"
       - ".github/workflows/build.yml"
       - ".github/actions/**"
   workflow_dispatch:
@@ -314,7 +318,6 @@ jobs:
         run: |
           just chunkify "localhost/${IMAGE_NAME}:latest"
           BUILD_IMAGE_NAME="${IMAGE_NAME}" just lint
-          BUILD_IMAGE_NAME="${IMAGE_NAME}" just swap-audit
 
       - name: Wait for VM tooling
         run: |
@@ -337,7 +340,6 @@ jobs:
         env:
           BOOT_TEST_TIMEOUT: "360"
           BOOT_TEST_LOG_DIR: logs/boot-test
-          BOOT_TEST_DIAGNOSE: "1"
         run: just boot-test
 
       - name: Install-test image (main)

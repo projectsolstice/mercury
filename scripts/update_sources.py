@@ -20,9 +20,9 @@ from datetime import datetime, timezone
 import json
 from pathlib import Path
 import re
-import shutil
 import subprocess
 import sys
+import tempfile
 import tomllib
 from urllib.parse import quote
 
@@ -64,7 +64,7 @@ class Release:
     repo: str = ""
     # Matches the version inside a source URL (group "version"); every match in
     # one URL must carry the same version and is replaced by `replacement`
-    # (fields: tag, version, asset).
+    # (fields: tag, version).
     pattern: str = ""
     replacement: str = ""
     query: str = ".tag_name"
@@ -77,16 +77,7 @@ class Release:
     # matching feed_pattern (group "version").
     feed: str = ""
     feed_pattern: str = ""
-    # Stay on the pinned series: the first `series` numeric components of the
-    # version must match the pin.
-    series: int = 0
-    # How many source URLs carry the version.
     urls: int = 1
-    # Other element keys that repeat the version, such as a remote filename.
-    keys: tuple[str, ...] = ()
-    # Asset names that embed more than the version: the one release asset
-    # fully matching this regex fills {asset}.
-    asset: str = ""
     # Changelog link ({version}) for a feed outside GitHub.
     link: str = ""
 
@@ -139,12 +130,8 @@ def load_policy(path: Path | None = None) -> Policy:
               for name, g in data.pop("groups").items()}
     elements = {}
     for element, raw in data.items():
-        raw = dict(raw)
         release = raw.pop("release", None)
-        if release is not None:
-            release = Release(**{k: tuple(v) if isinstance(v, list) else v
-                                 for k, v in release.items()})
-        elements[element] = Entry(release=release, **raw)
+        elements[element] = Entry(release=Release(**release) if release is not None else None, **raw)
     policy = Policy(groups, elements)
     validate_policy(policy)
     return policy
@@ -229,53 +216,30 @@ def check_patches(element: str) -> None:
     sources, so a local patch that stopped applying only shows here."""
     if not PATCHED.search((ROOT / "elements" / element).read_text()):
         return
-    scratch = Path(".source-check") / Path(element).stem
     print(f"Checking local patches still apply: {element}", flush=True)
-    try:
-        bst("source", "checkout", "--deps", "none", "--directory", str(scratch), element)
-    finally:
-        shutil.rmtree(ROOT / ".source-check", ignore_errors=True)
+    parent = ROOT / ".source-check"
+    parent.mkdir(exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=parent) as scratch:
+        dest = Path(scratch).relative_to(ROOT) / "source"
+        bst("source", "checkout", "--deps", "none", "--directory", str(dest), element)
 
 
 # ── snapshots ────────────────────────────────────────────────────────────────
 
-def snapshot(paths: list[str]) -> dict[str, bytes | dict | None]:
-    """Contents of each path (a directory as a {relative path: bytes} map)."""
-    saved: dict[str, bytes | dict | None] = {}
-    for rel in paths:
-        path = ROOT / rel
-        if path.is_dir():
-            saved[rel] = {str(p.relative_to(path)): p.read_bytes()
-                          for p in sorted(path.rglob("*")) if p.is_file()}
-        elif path.exists():
-            saved[rel] = path.read_bytes()
-        else:
-            saved[rel] = None
-    return saved
+def snapshot(paths: list[str]) -> dict[str, bytes]:
+    """Only existing element files belong to an update, owner first."""
+    return {path: (ROOT / path).read_bytes() for path in paths}
 
 
-def restore(saved: dict[str, bytes | dict | None]) -> None:
+def restore(saved: dict[str, bytes]) -> None:
     for rel, content in saved.items():
         path = ROOT / rel
-        if path.is_dir():
-            shutil.rmtree(path)
-        elif path.exists():
-            path.unlink()
-        if isinstance(content, dict):
-            for sub, data in content.items():
-                (path / sub).parent.mkdir(parents=True, exist_ok=True)
-                (path / sub).write_bytes(data)
-        elif content is not None:
+        if not path.exists() or path.read_bytes() != content:
             path.write_bytes(content)
 
 
-def changed(saved: dict[str, bytes | dict | None]) -> list[str]:
-    now = snapshot(list(saved))
-    return [rel for rel in saved if now[rel] != saved[rel]]
-
-
 @contextmanager
-def restored_on_failure(saved: dict[str, bytes | dict | None]):
+def restored_on_failure(saved: dict[str, bytes]):
     try:
         yield
     except BaseException:
@@ -402,8 +366,6 @@ def parse_timestamp(raw: str) -> datetime:
     value = raw.strip()
     if not value:
         raise UpdateError("Empty timestamp from upstream API")
-    if value.endswith("Z"):
-        value = value[:-1] + "+00:00"
     dt = datetime.fromisoformat(value)
     if dt.tzinfo is None:
         dt = dt.replace(tzinfo=timezone.utc)
@@ -511,54 +473,38 @@ def pinned_version(text: str, release: Release) -> str:
     raise UpdateError(f"No source URL matches {release.pattern!r}")
 
 
-def rewrite_release(text: str, release: Release, tag: str, asset: str = "",
+def rewrite_release(text: str, release: Release, tag: str,
                     expect: int | None = None) -> str:
     if not re.fullmatch(release.tag_pattern, tag):
         raise UpdateError(f"Unexpected release tag: {tag!r}")
-    if release.asset and not re.fullmatch(release.asset, asset):
-        raise UpdateError(f"Unexpected release asset: {asset!r}")
     count = 0
-    replacement = release.replacement.format(tag=tag, version=tag.removeprefix("v"), asset=asset)
+    replacement = release.replacement.format(tag=tag, version=tag.removeprefix("v"))
 
     def replace_value(match):
         nonlocal count
-        key, value = match[2], match[3]
-        found = {m["version"] for m in re.finditer(release.pattern, value)}
-        if len(found) != 1:
-            raise UpdateError(f"Expected one release version in {key}: {value}")
-        if key == "url":
-            count += 1
+        value = match[2]
+        if len({m["version"] for m in re.finditer(release.pattern, value)}) != 1:
+            raise UpdateError(f"Expected one release version in url: {value}")
+        count += 1
         return match[1] + re.sub(release.pattern, lambda _: replacement, value)
 
-    # Source URLs (and keys that repeat the version) only: never comments,
-    # refs, or install commands.
-    keys = "|".join(re.escape(key) for key in ("url", *release.keys))
-    updated = re.sub(rf"^(\s*({keys}):\s+'?)([^'\s]+)", replace_value, text, flags=re.MULTILINE)
+    updated = re.sub(r"^(\s*url:\s+'?)([^'\s]+)", replace_value, text, flags=re.MULTILINE)
     expect = release.urls if expect is None else expect
     if count != expect:
         raise UpdateError(f"Expected {expect} source URL(s), found {count}")
     return updated
 
 
-def latest_release(release: Release, current: str) -> tuple[str, str]:
-    """The newest release tag, and the asset name when the release names one."""
-    if release.feed:
-        body = run("curl", "-fsSL", release.feed, capture=True)
-        candidates = [v for v in {m["version"] for m in re.finditer(release.feed_pattern, body)}
-                      if re.fullmatch(release.tag_pattern, v)
-                      and version_key(v)[:release.series] == version_key(current)[:release.series]]
-        if not candidates:
-            raise UpdateError(f"No release matching {release.tag_pattern!r} in {release.feed}")
-        return max(candidates, key=version_key), ""
-    if release.asset:
-        lines = run("gh", "api", f"repos/{release.repo}/{release.endpoint}",
-                    "--jq", "[.tag_name] + [.assets[].name] | .[]", capture=True).splitlines()
-        assets = [name for name in lines[1:] if re.fullmatch(release.asset, name)]
-        if not lines or len(assets) != 1:
-            raise UpdateError(f"Expected one asset matching {release.asset!r} in {release.repo}")
-        return lines[0], assets[0]
-    return run("gh", "api", f"repos/{release.repo}/{release.endpoint}",
-               "--jq", release.query, capture=True), ""
+def latest_release(release: Release) -> str:
+    if not release.feed:
+        return run("gh", "api", f"repos/{release.repo}/{release.endpoint}",
+                   "--jq", release.query, capture=True)
+    body = run("curl", "-fsSL", release.feed, capture=True)
+    versions = {m["version"] for m in re.finditer(release.feed_pattern, body)
+                if re.fullmatch(release.tag_pattern, m["version"])}
+    if not versions:
+        raise UpdateError(f"No release matching {release.tag_pattern!r} in {release.feed}")
+    return max(versions, key=version_key)
 
 
 def release_links(release: Release, old: str, tag: str) -> str:
@@ -575,9 +521,8 @@ def update_release(policy: Policy, owner: str, *,
     release = policy.elements[owner].release
     path = ROOT / "elements" / owner
     original = path.read_text()
-    current = (re.search(release.pattern, original)["version"] if release.generator
-               else pinned_version(original, release))
-    tag, asset = latest_release(release, current)
+    current = pinned_version(original, release)
+    tag = latest_release(release)
     if not re.fullmatch(release.tag_pattern, tag):
         raise UpdateError(f"Unexpected release tag for {release.repo or release.feed}: {tag!r}")
     if version_key(tag) <= version_key(current):
@@ -592,15 +537,12 @@ def update_release(policy: Policy, owner: str, *,
     if release.generator:
         run(sys.executable, release.generator, tag.removeprefix("v"))
     else:
-        path.write_text(rewrite_release(original, release, tag, asset))
-        for follower in policy.followers(owner):
-            fpath = ROOT / "elements" / follower
-            fpath.write_text(rewrite_release(fpath.read_text(), release, tag, asset, expect=1))
         moved = [owner, *policy.followers(owner)]
-        try:
-            track(*moved)
-        except subprocess.CalledProcessError as exc:
-            raise UpdateError(f"bst source track exited {exc.returncode}; see the log") from exc
+        for name in moved:
+            target = ROOT / "elements" / name
+            expected = release.urls if name == owner else 1
+            target.write_text(rewrite_release(target.read_text(), release, tag, expect=expected))
+        track(*moved)
     return current, new, release_links(release, current, tag)
 
 
@@ -703,10 +645,7 @@ class Report:
     failures: list[dict] = field(default_factory=list)
 
     def to_json(self) -> str:
-        return json.dumps({"group": self.group,
-                           "updates": [asdict(u) for u in self.updates],
-                           "deferred": self.deferred,
-                           "failures": self.failures}, indent=2) + "\n"
+        return json.dumps(asdict(self), indent=2) + "\n"
 
 
 def finish(policy: Policy, owner: str, saved: dict, released: tuple | None,
@@ -714,39 +653,38 @@ def finish(policy: Policy, owner: str, saved: dict, released: tuple | None,
     """Check an owner's updated files and describe the update. Returns None
     (with the files restored) when nothing real changed; raises UpdateError
     to reject the update."""
-    files = changed(saved)
-    elements = [p for p in files if p.startswith("elements/") and isinstance(saved[p], bytes)]
-    for path in elements:
-        check_pins(path.removeprefix("elements/"), saved[path].decode(), (ROOT / path).read_text())
-    if not files or not any(substantive(saved[p].decode(), (ROOT / p).read_text()) for p in elements):
-        restore(saved)
+    changes = {}
+    for path, before in saved.items():
+        after = (ROOT / path).read_bytes()
+        if before != after:
+            changes[path] = before.decode(), after.decode()
+            check_pins(path.removeprefix("elements/"), *changes[path])
+    if not any(substantive(*pair) for pair in changes.values()):
+        if changes:
+            restore(saved)
         return None
-    min_age = policy.min_age_days(owner) if check_cooldown else 0
+
     rel = f"elements/{owner}"
-    if not released and min_age > 0 and rel in elements:
-        old_text = saved[rel].decode()
-        new_text = (ROOT / rel).read_text()
-        age = source_age_days(policy.elements[owner], old_text, new_text)
+    min_age = policy.min_age_days(owner) if check_cooldown else 0
+    if not released and min_age and rel in changes:
+        age = source_age_days(policy.elements[owner], *changes[rel])
         if age is not None and age < min_age:
-            old, new, _ = change_summary(old_text, new_text)
+            old, new, _ = change_summary(*changes[rel])
             raise DeferredUpdate(old, new, age, min_age)
-    for path in files:
-        if path.startswith("elements/") and path.endswith(".bst"):
-            check_patches(path.removeprefix("elements/"))
+    for path in changes:
+        check_patches(path.removeprefix("elements/"))
+
     if released:
         old, new, link = released
     else:
-        # The owner's own change, else the first follower that moved (the
-        # junctions hook can move alsa-utils while GBM stays put).
-        old = new = link = ""
-        rel = f"elements/{owner}"
-        for path in [rel] * (rel in elements) + [p for p in elements if p != rel]:
-            old, new, link = change_summary(saved[path].decode(), (ROOT / path).read_text())
+        # The owner comes first. A junction follower can change on its own.
+        for path, pair in changes.items():
+            old, new, link = change_summary(*pair)
             if old or new:
                 if path != rel:
                     old = f"{Path(path).stem} {old}"
                 break
-    return Update(owner, files, old, new, link, policy.elements[owner].note, is_major(old, new))
+    return Update(owner, list(changes), old, new, link, policy.elements[owner].note, is_major(old, new))
 
 
 def is_major(old: str, new: str) -> bool:
@@ -806,15 +744,10 @@ def update_group(policy: Policy, group: str, owners: list[str],
         # owner the batch left unchanged is a suspect.
         retry = getattr(exc, "failed", set()) or set(plain)
     for owner in owners:
-        if owner not in plain:
-            attempt(policy, owner, before[owner], report, move=True,
-                    check_cooldown=check_cooldown)
-        elif changed(before[owner]):
-            attempt(policy, owner, before[owner], report, move=False,
-                    check_cooldown=check_cooldown)
-        elif owner in retry:
-            attempt(policy, owner, before[owner], report, move=True,
-                    check_cooldown=check_cooldown)
+        move = owner not in plain
+        if not move and owner in retry:
+            move = before[owner] == snapshot(policy.files(owner))
+        attempt(policy, owner, before[owner], report, move=move, check_cooldown=check_cooldown)
     return report
 
 

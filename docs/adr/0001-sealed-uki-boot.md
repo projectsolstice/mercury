@@ -32,7 +32,7 @@ Move Mercury to sealed UKIs on the composefs backend, in three steps, each
 boot-tested before the next:
 
 1. **composefs backend, traditional boot.** Ship
-   `/usr/lib/composefs/setup-root-conf.toml` (`boot/composefs-config.bst`)
+   `/usr/lib/composefs/setup-root-conf.toml` (`system/overlay-shared.bst`)
    and drop the ostree `prepare-root.conf`, so the image itself selects the
    backend. gnome-build-meta's initramfs `50-bootc` module already carries
    `bootc-root-setup.service`; it does not copy `setup-root-conf.toml`,

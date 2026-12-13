@@ -1,0 +1,12 @@
+[Unit]
+Description=Mercury install-test runtime verification
+After=graphical.target greetd.service systemd-homed.service systemd-oomd.service
+
+[Service]
+Type=oneshot
+ExecStart=/bin/bash /etc/mercury-install-verify.sh
+StandardOutput=journal+console
+StandardError=journal+console
+
+[Install]
+WantedBy=graphical.target

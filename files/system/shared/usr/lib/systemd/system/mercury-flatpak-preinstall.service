@@ -9,6 +9,7 @@ ConditionKernelCommandLine=!mercury.live=1
 
 [Service]
 Type=oneshot
+ExecCondition=/bin/sh -c 'flatpak preinstall --help >/dev/null 2>&1'
 ExecStart=/usr/libexec/mercury/flatpak-preinstall
 Nice=19
 IOSchedulingClass=idle

@@ -67,7 +67,7 @@ def _xattrs(path: Path, expected: os.stat_result) -> dict[str, str]:
     return values
 
 
-def _record(path: Path, relative: str, info: os.stat_result, hardlinks: dict[tuple[int, int], str]) -> dict[str, Any]:
+def _record(path: Path, info: os.stat_result) -> dict[str, Any]:
     record: dict[str, Any] = {
         "mode": stat.S_IMODE(info.st_mode),
         "uid": info.st_uid,
@@ -75,11 +75,6 @@ def _record(path: Path, relative: str, info: os.stat_result, hardlinks: dict[tup
         "mtime_ns": info.st_mtime_ns,
         "xattrs": _xattrs(path, info),
     }
-    key = (info.st_dev, info.st_ino)
-    if key in hardlinks:
-        record["hardlink"] = hardlinks[key]
-    else:
-        hardlinks[key] = relative
     if stat.S_ISREG(info.st_mode):
         record.update(type="file", sha256=_safe_digest(path, info))
     elif stat.S_ISLNK(info.st_mode):
@@ -105,7 +100,7 @@ def snapshot(root: Path) -> dict[str, dict[str, Any]]:
     if not stat.S_ISDIR(root_info.st_mode) or stat.S_ISLNK(root_info.st_mode):
         _fail(f"root is not a real directory: {root}")
     result: dict[str, dict[str, Any]] = {}
-    hardlinks: dict[tuple[int, int], str] = {}
+    groups: dict[tuple[int, int], list[str]] = {}
     stack = [root]
     while stack:
         current = stack.pop()
@@ -114,21 +109,15 @@ def snapshot(root: Path) -> dict[str, dict[str, Any]]:
                 path = Path(entry.path)
                 info = os.lstat(path)
                 relative = path.relative_to(root).as_posix()
-                result[relative] = _record(path, relative, info, hardlinks)
+                result[relative] = _record(path, info)
                 if stat.S_ISDIR(info.st_mode):
                     stack.append(path)
-    # Hardlink ownership is inode-scoped. Canonicalize anchors by path rather
-    # than filesystem traversal order so OCI tar link ordering cannot create a
-    # false root mismatch.
-    groups: dict[tuple[int, int], list[str]] = {}
-    for relative, record in result.items():
-        if record["type"] != "directory":
-            info = os.lstat(root / relative)
-            groups.setdefault((info.st_dev, info.st_ino), []).append(relative)
+                elif info.st_nlink > 1:
+                    groups.setdefault((info.st_dev, info.st_ino), []).append(relative)
+    # OCI hardlink anchors are canonical by path, independent of walk order.
     for paths in groups.values():
         anchor = min(paths)
         for relative in paths:
-            result[relative].pop("hardlink", None)
             if relative != anchor:
                 result[relative]["hardlink"] = anchor
     return dict(sorted(result.items()))
@@ -693,18 +682,30 @@ def rebind_exported(root: Path, source_sidecar: Path, image_id: str, arch: str |
         _fail("source metadata is not bound to an OCI layout")
     _check_identity(final, arch)
     expected, actual = final["snapshot"], snapshot(root)
-    changed = [name for name in sorted(set(expected) | set(actual)) if expected.get(name) != actual.get(name)]
-    remaining = set(changed)
+    # A labeled Podman store assigns its own SELinux context to unlabeled
+    # files. Accept only the mount root's exact label, only at this transition.
+    # An explicit OCI label always wins. The rebound snapshot keeps all labels.
+    label = _xattrs(root, os.lstat(root)).get("security.selinux")
+    if label:
+        for name, record in actual.items():
+            if record["xattrs"].get("security.selinux") == label and name in expected:
+                expected[name]["xattrs"].setdefault("security.selinux", label)
+    remaining = {name for name in expected.keys() | actual.keys() if expected.get(name) != actual.get(name)}
     if "usr/lib/os-release" in remaining:
         if not _only_export_substitutions(final.get("os_release_lines", []), root,
                                           expected.get("usr/lib/os-release", {}),
                                           actual.get("usr/lib/os-release", {})):
-            _fail("os-release export change is not an allowed VERSION_ID/IMAGE_VERSION substitution")
+            before = expected.get("usr/lib/os-release", {})
+            after = actual.get("usr/lib/os-release", {})
+            fields = sorted(k for k in before.keys() | after.keys() if before.get(k) != after.get(k))
+            _fail(f"os-release export change is not an allowed VERSION_ID/IMAGE_VERSION substitution: {fields}")
         remaining.remove("usr/lib/os-release")
     if "sys" in remaining:
         sys_record = actual.get("sys")
         sys_children = [path for path in actual if path.startswith("sys/")]
         required = {"type": "directory", "mode": 0o755, "uid": 0, "gid": 0, "xattrs": {}}
+        if label and sys_record and sys_record.get("xattrs", {}).get("security.selinux") == label:
+            required["xattrs"] = {"security.selinux": label}
         if expected.get("sys") is not None or sys_children or not isinstance(sys_record, dict) or any(
             sys_record.get(key) != value for key, value in required.items()
         ):

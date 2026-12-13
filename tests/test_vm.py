@@ -1,0 +1,36 @@
+"""Exercise guest checks without a VM or host service access."""
+
+from pathlib import Path
+import subprocess
+import unittest
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+class GuestTests(unittest.TestCase):
+    def verify(self, runner, reject=""):
+        # Validate each command as Bash, without executing it.
+        return subprocess.run(["bash", "-euc", """
+            source scripts/vm/verify.sh
+            mock_guest() { bash -n -c "$1" && [[ $1 != "$reject" ]]; }
+            local_command() { mock_guest "$@"; }
+            reject=$2
+            verify_guest "$1"
+        """, "verify", runner, reject], cwd=ROOT, capture_output=True, text=True)
+
+    def test_modes_share_checks_except_installed_kernel_arguments(self):
+        boot = self.verify("mock_guest")
+        install = self.verify("local_command")
+        for result in (boot, install):
+            self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
+            self.assertIn("PASS homed-lifecycle", result.stdout)
+        self.assertNotIn("PASS boot-kargs", boot.stdout)
+        self.assertIn("PASS boot-kargs", install.stdout)
+        self.assertEqual(boot.stdout.splitlines()[:-1],
+                         install.stdout.replace("  PASS boot-kargs\n", "").splitlines()[:-1])
+
+    def test_failure_survives_later_success(self):
+        result = self.verify("mock_guest", "systemctl is-active greetd.service")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("FAIL greetd", result.stdout)
+        self.assertIn("PASS homed-lifecycle", result.stdout)

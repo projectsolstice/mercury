@@ -31,15 +31,11 @@ jobs:
         with:
           tool: just
 
-      - name: Run tests
-        run: just test
+      - name: Run tests and validate the element graph
+        run: just validate
 
       - name: Test cache proxy
         run: just test-cache-proxy
-
-      # `bst show` needs only the junctions, which re-fetch in seconds; no
-      # artifact cache is involved. Builds use the ghcr artifact cache
-      # (docs/ci.md).
 
       - name: Check for submodules
         run: |
@@ -48,9 +44,6 @@ jobs:
             git ls-files --stage | grep '^160000'
             exit 1
           fi
-
-      - name: Validate element graph
-        run: just bst show --deps all oci/mercury.bst
 
   # Security lint for the workflows and composite actions (.github/zizmor.yml).
   zizmor:

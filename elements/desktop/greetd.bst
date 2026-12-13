@@ -9,7 +9,7 @@ sources:
   track: '[0-9]*.[0-9]*.[0-9]*'
   ref: 0.10.3-0-g08efe60feceea8c81f9571c666880ff1e1c2e3ff
 
-# Generated from Cargo.lock @ 0.9.0 by files/scripts/generate_cargo_sources.py
+# Generated from Cargo.lock @ 0.9.0 by scripts/generate_cargo_sources.py
 - kind: cargo2
   url: crates:crates
   ref:

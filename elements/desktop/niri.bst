@@ -1,9 +1,4 @@
 # niri — scrollable-tiling Wayland compositor.
-# Rust/cargo; the Cargo.lock-derived cargo2 source list below is generated
-# with files/scripts/generate_cargo_sources.py from the tagged release's
-# Cargo.lock. smithay is a git dependency (niri pins a rev), so the two
-# `kind: git` entries at the end are hand-maintained — regenerate the
-# registry list and re-check the smithay rev whenever niri is bumped.
 kind: manual
 
 sources:
@@ -16,7 +11,7 @@ sources:
 - kind: patch
   path: patches/desktop/niri-portals-oo7-secret.patch
 
-# Generated from Cargo.lock @ v26.04 by files/scripts/generate_cargo_sources.py
+# Generated from Cargo.lock @ v26.04 by scripts/generate_cargo_sources.py
 - kind: cargo2
   url: crates:crates
   ref:

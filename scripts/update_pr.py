@@ -16,11 +16,7 @@ from pathlib import Path
 import subprocess
 import sys
 
-try:
-    from scripts import update_sources as sources
-except ImportError:  # run as a script
-    sys.path.insert(0, str(Path(__file__).resolve().parent))
-    import update_sources as sources  # type: ignore[no-redef]
+from scripts import update_sources as sources
 
 REMOTE = "origin"
 BOT_NAME = "github-actions[bot]"

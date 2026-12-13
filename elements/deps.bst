@@ -5,8 +5,6 @@ kind: stack
 
 depends:
   # ── boot ─────────────────────────────────────────────────────────────
-  - boot/kexec-disable.bst
-  - boot/bootc-install-config.bst
   - boot/plymouth-mercury-theme.bst
   # efibootmgr and mokutil stay in every image: the Secure Boot tools in
   # the boot layer (oci/layers/boot-stack.bst) run them but cannot carry them.
@@ -14,13 +12,8 @@ depends:
   - gnome-build-meta.bst:freedesktop-sdk-extra.bst:components/mokutil.bst
 
   # ── system ───────────────────────────────────────────────────────────
-  - system/composefs-loop-udisks-ignore.bst
-  - system/udev-groups.bst
-  - system/bindmounts.bst
   - system/uutils-coreutils.bst
   - system/xdg-terminal-exec.bst
-  - system/network.bst
-  - system/networkmanager-polkit.bst
   - system/tailscale.bst
   - gnome-build-meta.bst:freedesktop-sdk-extra.bst:components/fish.bst
   - freedesktop-sdk.bst:components/which.bst
@@ -32,14 +25,11 @@ depends:
 
   # ── auth ─────────────────────────────────────────────────────────────
   - auth/sudo-rs.bst
-  - auth/fprintd-system-auth.bst
-  - auth/fprintd-fingerprint-auth.bst
-  - auth/oo7-passwd-pam.bst
+  - auth/pam.bst
   - auth/pam-u2f.bst
 
   # ── hardware ─────────────────────────────────────────────────────────
   - hardware/alsa-utils.bst
-  - hardware/wireplumber-pcsp.bst
   - hardware/usbmuxd.bst
   - hardware/ifuse.bst
   - hardware/lm-sensors.bst
