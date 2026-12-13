@@ -7,7 +7,7 @@ Workflow YAML under `.github/workflows/` is the source of truth.
 | Workflow | Trigger | Purpose |
 |---|---|---|
 | `validate.yml` | PRs, `main`, merge queue | `just validate`, `just test-cache-proxy`, submodule check, `zizmor` |
-| `build.yml` | `main` pushes, `build`-labeled same-repo PRs, manual/continuation | Parallel `slice` builds → `image` (assemble, export, chunkify, lint, boot-test; on `main`: read-only Secure Boot sign, Secure Boot probe, `install-test`, push `:sha`, cosign sign+verify, tag `:latest` + `:YYYY.MM.DD`, SBOM attest) |
+| `build.yml` | `main` pushes, `build`-labeled same-repo PRs, manual/continuation | Parallel `slice` builds → `image` (assemble, check out, pack, lint, boot-test; on `main`: read-only Secure Boot sign, Secure Boot probe, `install-test`, push `:sha`, cosign sign+verify, tag `:latest` + `:YYYY.MM.DD`, SBOM attest) |
 | `update-sources.yml` | Daily schedule, dispatch | Runs `scripts/update_sources.py` + `scripts/update_pr.py` per group (`updates.toml`) |
 | `update-automerge.yml` | `Build Mercury` completion | Auto-rebases `automerge`-labeled update PRs after Validate, `zizmor`, bot authorship, and `image` pass |
 | `build-health.yml` | Daily schedule, manual | Opens/closes an issue when `main` stops publishing |
@@ -28,7 +28,9 @@ Desktop and userland select Mercury packages from the evaluated runtime graph an
 
 The image job uses a read-only cache. On signed builds, BuildStream resolves the EFI chain and signed modules as part of the final image graph after the unsigned base is ready. The key stays local through checkout.
 
-CI sets `BUILD_EXPORT_FOR_CHUNKAH=1` to check out the OCI layout read-only with hardlinks inside the BuildStream cache mount and skip squashing. Chunkah reads the merged filesystem and rewrites every layer. On this fresh CI image, the temporary overlay requests metadata-only copy-up for component attributes and falls back to a standard mount if unavailable. Cache cleanup overlaps rechunking and must finish before VM testing. On main, the Secure Boot probe and install test run concurrently against the same image with separate disks and firmware. Both must pass before publishing.
+BuildStream checks out a private copy of the prepared filesystem. The workflow removes the signing key before restoring metadata and running Chunkah. The checkout cannot share hardlinks with the cache because packaging changes file ownership, permissions and contents. Cache cleanup and VM tooling installation overlap packaging and must finish before VM testing.
+
+On main, the Secure Boot probe and install test run concurrently against the same image with separate disks and firmware. Both must pass before publishing.
 
 Renovate tracks the `virt-firmware` PyPI version and the bcvk release and checksum together with the workflow. Build-labeled PRs use a disposable OVMF variable store and the public module certificate to check the enrollment command. Signed builds also boot the actual EFI chain.
 

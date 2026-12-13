@@ -18,7 +18,7 @@ on:
       - "project.conf"
       - "include/**"
       - "scripts/bst_ghcr_cache.py"
-      - "scripts/oci_append_layer.py"
+      - "scripts/image_rootfs.py"
       - "scripts/*.sh"
       - "scripts/vm/**"
       - ".github/workflows/build.yml"
@@ -117,7 +117,7 @@ jobs:
           registry-token: ${{ github.token }}
           log-name: buildstream-logs-${{ matrix.name }}
 
-  # Assemble, export, rechunk, lint, and boot-test the image on one runner so
+  # Assemble, pack, lint, and boot-test the image on one runner so
   # `oci/mercury.bst` never leaves the runner between build and export. On main
   # / dispatch, switches the cache proxy to read-only before staging the Secure
   # Boot key, runs install-test, then signs and publishes.
@@ -153,7 +153,7 @@ jobs:
           tool: just
 
       # Reclaim preinstalled toolchains in the background while BuildStream
-      # assembles the image; wait for completion before export/chunkify.
+      # assembles the image; wait for completion before checkout and packaging.
       - name: Free disk space (async)
         run: |
           nohup sudo bash -c '
@@ -169,9 +169,7 @@ jobs:
 
       # Assemble the unsigned image (on PRs) or the shared base (on main, where
       # the signing pass below builds the signed boot layer and oci/mercury.bst).
-      # Slices already pushed every reusable package artifact to GHCR; keep
-      # cache-push off here so we don't upload ~16 GB of ephemeral oci/*
-      # assembly layers (~4.5 min saved per build).
+      # Keep assembled filesystems and signing artifacts on this runner.
       - name: Build image
         id: bst
         uses: ./.github/actions/bst-build
@@ -242,28 +240,31 @@ jobs:
           df -h /
 
       # Export directly from the local BuildStream CAS populated above (no
-      # localhost proxy needed). Keep the Secure Boot key present until export
+      # localhost proxy needed). Keep the Secure Boot key present until checkout
       # finishes: it is a local BST source, so removing it earlier changes
       # oci/mercury.bst's cache key and causes `bst artifact checkout` to miss.
-      - name: Export OCI image
+      - name: Check out prepared rootfs
+        id: checkout-rootfs
         env:
           BST_FLAGS: --no-interactive
-          BUILD_IMAGE_NAME: ${{ env.IMAGE_NAME }}
           BUILD_SECURE_BOOT_SIGNING: ${{ env.SIGN }}
-          # Chunkah replaces all layers immediately after export.
-          BUILD_EXPORT_FOR_CHUNKAH: '1'
-          OCI_IMAGE_REVISION: ${{ github.sha }}
-        run: just export
+        run: |
+          scratch=$(mktemp -d .build-out.XXXXXXXX)
+          echo "scratch=$scratch" >> "$GITHUB_OUTPUT"
+          just bst artifact checkout oci/mercury.bst --directory "/src/$scratch/bundle"
 
       - name: Remove Secure Boot key
         if: always() && env.SIGN == 'true'
         run: rm -f files/boot-keys/private/secure-boot.key
 
-      # Reclaim the CAS while Chunkah works on the independent Podman image.
+      # Reclaim the CAS while Chunkah packs the independent checkout.
       # Finish cleanup before the install test allocates both 30 GiB disks.
-      - name: Chunkify, lint and prepare VM tests
+      - name: Pack OCI image, lint and prepare VM tests
         timeout-minutes: 30
         env:
+          BUILD_IMAGE_NAME: ${{ env.IMAGE_NAME }}
+          OCI_IMAGE_REVISION: ${{ github.sha }}
+          SCRATCH: ${{ steps.checkout-rootfs.outputs.scratch }}
           BCVK_VERSION: v0.22.0
           BCVK_SHA256: eb72198c0d36fab75bfcadbb6794a87afa6f496a4da6b1b34d27728243fa6474
           # renovate: datasource=pypi depName=virt-firmware
@@ -274,8 +275,8 @@ jobs:
           cleanup=$!
           bash scripts/vm/setup-ci.sh &
           tooling=$!
-          BUILD_CHUNKIFY_METACOPY=1 just chunkify "localhost/${IMAGE_NAME}:latest"
-          BUILD_IMAGE_NAME="${IMAGE_NAME}" just lint
+          just pack-checked-out "$SCRATCH"
+          just lint
           wait "$cleanup"
           wait "$tooling"
 

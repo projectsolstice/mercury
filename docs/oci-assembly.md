@@ -1,6 +1,6 @@
 # OCI Assembly & Post-Install Invariants
 
-The published image is a cached base (`elements/oci/mercury-base.bst`) plus one additive boot layer (`elements/oci/layers/boot.bst`), combined by `elements/oci/mercury.bst`.
+BuildStream assembles a filesystem bundle in `oci/mercury.bst`. Chunkah packs that bundle directly into the final OCI image. The same export path serves local builds and GitHub Actions.
 
 ## Base / boot layer boundary
 
@@ -10,21 +10,21 @@ Build-enforced invariants:
 
 - **No kernel modules or `depmod.d` in the base.** `mercury-base.bst` fails on any file under `/usr/lib/modules`, `/usr/lib/depmod.d`, or `/etc/depmod.d`.
 - **Signed boot layers verify signatures.** `include/boot-layer.yml` checks `vmlinuz` with `sbverify`, every module with `modinfo`, and requires `lockdown=integrity` iff signed.
-- **Boot layer only adds allowed paths.** `scripts/oci_append_layer.py` appends the layer without whiteouts, enforces `--allow-prefix` and `--require-base-path`, and merges the base and boot ownership TSVs into `.mercury/ownership.tsv`.
+- **Boot files are additive.** `scripts/image_rootfs.py` checks required base paths, rejects whiteouts, checks directory and file prefixes and refuses to overwrite base files or descend through symlinks.
 
-## Chunkah component ownership
+## Filesystem and component metadata
 
-`plugins/chunkah-ownership.py` emits a `path\tcomponent\tinterval` TSV for `oci/layers/mercury.bst` and `oci/layers/boot.bst` without replaying composition.
-
-1. `just export` checks out `oci/mercury.bst`, loads and squashes it (stamping `VERSION_ID`/`IMAGE_VERSION` while preserving `/usr/lib` mtimes), and saves `.mercury/ownership.tsv` as `.build-ownership/<image-id>.tsv`.
-2. `just chunkify` mounts an overlay over the image, sets `user.component` and `user.update-interval` xattrs from `.build-ownership/<image-id>.tsv`, pins `/sys` mtime to `/usr`, runs Chunkah (`--max-layers 120 --output oci:...`), and retags the imported image.
+1. The base element prepares `rootfs/` in the artifact. While fakecap is active, it records file types, ownership, modes, hardlinks and binary extended attributes in `metadata.jsonl`. The final element adds the boot tree and combines the component manifests from `plugins/chunkah-ownership.py` in `ownership.tsv`.
+2. `just export` checks out a disposable copy. Never use a hardlinked checkout for this step. The exporter stamps `VERSION_ID` and `IMAGE_VERSION`, restores metadata inside a chroot, and applies component and update-interval attributes. It restores ownership before permission bits and capabilities because chown can clear both.
+3. `scripts/pack-image.sh` passes the filesystem read-only to Chunkah with the 120-layer limit. Podman imports the resulting OCI layout once. Before tagging, the exporter checks the mounted image against the original metadata, excluding the root and pruned sysroot contents.
+4. `just chunkify` remains available to repack an existing local image using the saved `.build-ownership/<image-id>.tsv`. Normal builds already produce a chunked image.
 
 ## Required base post-install steps
 
 In `elements/oci/mercury-base.bst` (order is load-bearing):
 
 1. `prepare-image.sh` — sysroot initialization.
-2. `systemd-sysusers --root /layer` — creates system accounts (e.g. `greeter`).
-3. `glib-compile-schemas` + `dconf update` — compiles GSettings/dconf caches.
-4. Merge `/layer/usr/etc` into `/layer/etc` — bootc images must ship only `/etc`.
-5. **`ldconfig -r /layer -f /layer/etc/ld.so.conf`** — must run **last** (after any library install/move). Without a fresh `/etc/ld.so.cache`, SO version bumps (e.g. Mesa `libgallium`) break `dlopen()` after `bootc switch`.
+2. `systemd-sysusers --root %{rootfs}` — creates system accounts (e.g. `greeter`).
+3. `glib-compile-schemas` compiles the GSettings schemas.
+4. Merge `usr/etc` into `etc` and run `dconf update`.
+5. **`ldconfig -r %{rootfs} -f %{rootfs}/etc/ld.so.conf`** — must run **last** (after any library install/move). Without a fresh `/etc/ld.so.cache`, SO version bumps (e.g. Mesa `libgallium`) break `dlopen()` after `bootc switch`.

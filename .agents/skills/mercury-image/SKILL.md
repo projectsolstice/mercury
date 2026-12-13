@@ -11,16 +11,16 @@ Use when changing OCI layers (`elements/oci/`), post-install integration, the Se
 
 - **Layer element kind**: Filesystem-producing layers (`oci/layers/mercury.bst`, `oci/layers/boot.bst`) must be `kind: compose` (or script/filter writing files). `kind: stack` produces no files.
 - **Post-install order in `oci/mercury-base.bst`**:
-  1. `systemd-sysusers --root /layer`
-  2. `glib-compile-schemas /layer/usr/share/glib-2.0/schemas`
-  3. `dconf update /layer/etc/dconf/db`
-  4. `ldconfig -r /layer` — **must run LAST** before `build-oci`. Any step modifying `/usr/lib` must precede `ldconfig` or `bootc switch` boots with a stale `/etc/ld.so.cache`.
+  1. `systemd-sysusers --root %{rootfs}`
+  2. `glib-compile-schemas %{rootfs}/usr/share/glib-2.0/schemas`
+  3. `dconf update %{rootfs}/etc/dconf/db`
+  4. `ldconfig -r %{rootfs}` — **must run LAST** before metadata capture. Any step modifying `/usr/lib` must precede `ldconfig` or `bootc switch` boots with a stale `/etc/ld.so.cache`.
 - **Base vs boot layer boundary**:
-  - `oci/mercury.bst` appends `oci/layers/boot.bst` onto `oci/mercury-base.bst` via `scripts/oci_append_layer.py`.
+  - `oci/mercury.bst` merges `oci/layers/boot.bst` into `oci/mercury-base.bst` via `scripts/image_rootfs.py`.
   - Everything gated by `secure_boot_signing` (kernel, modules, initramfs, `depmod`, shim, signed EFI binaries, `lockdown=integrity` karg) lives in the boot layer.
   - `oci/mercury-base.bst` must have the **exact same cache key** with and without `-o secure_boot_signing true`.
   - Base elements fail on any file under `/usr/lib/modules`, `/usr/lib/depmod.d`, or `/etc/depmod.d`.
-  - `oci_append_layer.py` rejects whiteouts, paths outside `--allow-prefix`, and mutations to base paths, and merges base + boot ownership TSVs into `.mercury/ownership.tsv`. Nothing needing sysusers, `ldconfig`, schemas, or presets may live in the boot layer.
+  - `image_rootfs.py` rejects whiteouts, paths outside `--allow-prefix`, and mutations to base paths, and merges base + boot ownership TSVs into `ownership.tsv`. Nothing needing sysusers, `ldconfig`, schemas, or presets may live in the boot layer.
 
 ## Verification ladder
 

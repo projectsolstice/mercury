@@ -12,6 +12,7 @@
 *.tar
 .ovmf-vars.fd
 .build-out
+.build-out.*
 .build-ownership/
 .build-ownership-source/
 

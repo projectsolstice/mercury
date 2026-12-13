@@ -1,21 +1,21 @@
-# Cached base (oci/mercury-base.bst) + boot layer (oci/layers/boot.bst) as one additive top layer.
+# Keep the prepared base in the output tree and add only validated boot files.
 kind: script
 
 build-depends:
   - build-tools/sandbox-tools.bst
-  - gnome-build-meta.bst:freedesktop-sdk.bst:components/oci-builder.bst
+  - freedesktop-sdk.bst:components/python3.bst
   - filename: oci/mercury-base.bst
     config:
-      location: /base
+      location: "%{install-root}"
   - filename: oci/layers/boot.bst
     config:
-      location: /boot-layer
+      location: "%{install-root}/boot-layer"
   - filename: oci/chunkah/boot.bst
     config:
       location: /ownership
-  - filename: oci/oci-append-layer-tool.bst
+  - filename: oci/rootfs-tool.bst
     config:
-      location: /append-tool
+      location: /tool
 
 variables:
   efi-arch: x64
@@ -23,12 +23,8 @@ variables:
 config:
   commands:
     - |
-      python3 /append-tool/oci-append-tool/oci_append_layer.py \
-        --base /base --upper /boot-layer --output "%{install-root}" \
-        --comment "Import Mercury boot layer" \
-        --base-manifest /base/.mercury/ownership.tsv \
-        --upper-manifest /ownership/ownership/manifest.tsv \
-        --manifest-out "%{install-root}/.mercury/ownership.tsv" \
+      python3 /tool/image_rootfs.py merge "%{install-root}" \
+        /ownership/ownership/manifest.tsv \
         --allow-prefix /usr/lib/modules \
         --allow-prefix /usr/lib/mercury/secure-boot \
         --allow-prefix "%{indep-libdir}/systemd/boot/efi/systemd-boot%{efi-arch}.efi.signed" \

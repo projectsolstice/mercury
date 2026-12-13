@@ -121,9 +121,13 @@ build:
     just export
 
 [group('build')]
-[doc('Export the built OCI image into podman')]
+[doc('Pack the prepared filesystem with Chunkah and load the OCI image into Podman')]
 export:
     @bash scripts/export.sh
+
+[private]
+pack-checked-out scratch:
+    @bash scripts/export.sh --checked-out {{quote(scratch)}}
 
 [group('build')]
 [doc('Remove generated build and test artifacts')]
