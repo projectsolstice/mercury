@@ -319,7 +319,9 @@ exit 0
             (ROOT / "files/system/shared/usr/lib/bootc/kargs.d/10-mercury.toml").read_text()
         )
         kargs = kargs_cfg.get("kargs")
-        self.assertEqual(kargs, ["quiet", "splash", "loglevel=3", "rd.udev.log_level=3"])
+        self.assertEqual(
+            kargs, ["quiet", "splash", "loglevel=3", "rd.udev.log_level=3", "nmi_watchdog=0"]
+        )
         self.assertLess(kargs.index("quiet"), kargs.index("loglevel=3"))
 
         defaults = (ROOT / "files/plymouth/plymouthd.defaults").read_text()
@@ -473,6 +475,107 @@ exit 0
             (state_dir / "flatpak-preinstall.stamp").write_text(f"{digest}\n", encoding="utf-8")
             subprocess.run(["bash", str(dispatcher), "wlan0", "up"], env=base_env, check=True)
             self.assertEqual(len(systemctl_log.read_text().splitlines()), 2)
+
+    def test_power_and_sleep_hibernation_defaults(self):
+        kargs = tomllib.loads(
+            (ROOT / "files/system/shared/usr/lib/bootc/kargs.d/10-mercury.toml").read_text()
+        )
+        self.assertIn("nmi_watchdog=0", kargs["kargs"])
+
+        sysctl = (ROOT / "files/system/shared/usr/lib/sysctl.d/90-mercury-power.conf").read_text()
+        self.assertIn("kernel.nmi_watchdog = 0", sysctl)
+        self.assertIn("vm.dirty_writeback_centisecs = 1500", sysctl)
+
+        modprobe = (
+            ROOT / "files/system/shared/usr/lib/modprobe.d/90-mercury-power.conf"
+        ).read_text()
+        self.assertIn("options snd_hda_intel power_save=1 power_save_controller=Y", modprobe)
+        self.assertIn("options iwlwifi power_save=1 uapsd_disable=0", modprobe)
+
+        nm = (
+            ROOT / "files/system/shared/usr/lib/NetworkManager/conf.d/20-mercury-powersave.conf"
+        ).read_text()
+        self.assertIn("wifi.powersave=3", nm)
+        self.assertIn("ethernet.wake-on-lan=1", nm)
+
+        udev = (
+            ROOT / "files/system/shared/usr/lib/udev/rules.d/80-mercury-power.rules"
+        ).read_text()
+        self.assertNotIn('SUBSYSTEM=="usb"', udev)
+        self.assertIn('SUBSYSTEM=="pci"', udev)
+        self.assertIn('RUN+="/usr/libexec/mercury/power-tune"', udev)
+
+        link = (
+            ROOT
+            / "files/system/shared/usr/lib/systemd/system/multi-user.target.wants/mercury-power-tune.service"
+        )
+        self.assertEqual(link.readlink(), Path("../mercury-power-tune.service"))
+
+        sleep = (
+            ROOT / "files/system/shared/usr/lib/systemd/sleep.conf.d/50-mercury-sleep.conf"
+        ).read_text()
+        self.assertIn("AllowSuspendThenHibernate=yes", sleep)
+        self.assertIn("HibernateDelaySec=2h", sleep)
+        self.assertIn("HibernateOnACPower=no", sleep)
+        self.assertIn("SuspendEstimationSec=60min", sleep)
+
+        logind = (
+            ROOT / "files/system/shared/usr/lib/systemd/logind.conf.d/50-mercury-power.conf"
+        ).read_text()
+        self.assertIn("SleepOperation=suspend-then-hibernate suspend", logind)
+        self.assertIn("HandleLidSwitch=sleep", logind)
+        self.assertIn("HandleLidSwitchExternalPower=suspend", logind)
+
+        bootc_upd = (
+            ROOT
+            / "files/system/shared/usr/lib/systemd/system/bootc-fetch-apply-updates.service.d/10-mercury.conf"
+        ).read_text()
+        self.assertIn("ConditionACPower=true", bootc_upd)
+
+        journald = (
+            ROOT / "files/system/shared/usr/lib/systemd/journald.conf.d/50-mercury.conf"
+        ).read_text()
+        self.assertIn("SyncIntervalSec=15m", journald)
+
+    def test_power_tune_switches_between_battery_and_ac(self):
+        script = ROOT / "files/system/shared/usr/libexec/mercury/power-tune"
+        self.assertTrue(os.access(script, os.X_OK))
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            sys_root = root / "sys"
+            proc_root = root / "proc"
+            acad = sys_root / "class/power_supply/ACAD"
+            acad.mkdir(parents=True)
+            (acad / "type").write_text("Mains\n", encoding="utf-8")
+            (acad / "online").write_text("0\n", encoding="utf-8")
+
+            laptop = proc_root / "sys/vm/laptop_mode"
+            wb = proc_root / "sys/vm/dirty_writeback_centisecs"
+            exp = proc_root / "sys/vm/dirty_expire_centisecs"
+            aspm = sys_root / "module/pcie_aspm/parameters/policy"
+            for p in (laptop, wb, exp, aspm):
+                p.parent.mkdir(parents=True, exist_ok=True)
+                p.write_text("", encoding="utf-8")
+
+            env = {
+                "PATH": "/usr/bin:/bin",
+                "MERCURY_SYS_ROOT": str(sys_root),
+                "MERCURY_PROC_ROOT": str(proc_root),
+            }
+            # Battery mode
+            subprocess.run([str(script)], env=env, check=True)
+            self.assertEqual(laptop.read_text().strip(), "5")
+            self.assertEqual(wb.read_text().strip(), "6000")
+            self.assertEqual(exp.read_text().strip(), "6000")
+            self.assertEqual(aspm.read_text().strip(), "powersupersave")
+
+            # AC mode
+            (acad / "online").write_text("1\n", encoding="utf-8")
+            subprocess.run([str(script)], env=env, check=True)
+            self.assertEqual(laptop.read_text().strip(), "0")
+            self.assertEqual(wb.read_text().strip(), "1500")
+            self.assertEqual(exp.read_text().strip(), "3000")
+            self.assertEqual(aspm.read_text().strip(), "default")
 
 
 if __name__ == "__main__":

@@ -1,0 +1,10 @@
+[Unit]
+Description=Apply Mercury AC/battery idle power tuning
+After=local-fs.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/libexec/mercury/power-tune
+
+[Install]
+WantedBy=multi-user.target
