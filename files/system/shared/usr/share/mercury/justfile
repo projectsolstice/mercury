@@ -6,23 +6,12 @@ set shell := ["bash", "-euo", "pipefail", "-c"]
 default:
     @just --justfile {{ justfile() }} --list
 
-# Show image status, deployments, power profile, and Secure Boot lockdown state
+# Show image status, deployments, power profile, and lockdown state
 info:
     jq . /usr/share/mercury/image-info.json 2>/dev/null || true
-    bootc status --json 2>/dev/null | jq '.status | {booted: .booted.image.image, staged: .staged.image.image, rollback: .rollback.image.image}' 2>/dev/null || bootc status || true
+    bootc status || true
     powerprofilesctl get 2>/dev/null || true
-    echo "CanHibernate: $(busctl get-property org.freedesktop.login1 /org/freedesktop/login1 org.freedesktop.login1.Manager CanHibernate 2>/dev/null || echo unknown)"
     echo "Lockdown: $(cat /sys/kernel/security/lockdown 2>/dev/null || echo unknown)"
-
-# Show booted, staged, and rollback image refs and digests
-changelog:
-    #!/usr/bin/bash
-    bootc status --json | jq -r '
-      .status as $s |
-      "booted:   \($s.booted.image.image.image // "none")  (\($s.booted.image.imageDigest // $s.booted.image.image.digest // "?"))",
-      "staged:   \($s.staged.image.image.image // "none")  (\($s.staged.image.imageDigest // "?"))",
-      "rollback: \($s.rollback.image.image.image // "none")  (\($s.rollback.image.imageDigest // "?"))"
-    ' 2>/dev/null || bootc status
 
 # Upgrade the OS image and Flatpaks
 upgrade:
@@ -33,43 +22,6 @@ upgrade:
 rollback:
     sudo bootc rollback
 
-# Compare your niri and ghostty configs with the image's defaults
-config-diff:
-    #!/usr/bin/bash
-    for pair in niri/config.kdl ghostty/config; do
-        echo "== ${pair}"
-        diff -u "/etc/skel/.config/${pair}" "${HOME}/.config/${pair}" || true
-    done
-
-# Restore the image's default config for an app (niri, ghostty, or all); yours is kept as <name>.bak-<time>
-refresh-config app:
-    #!/usr/bin/bash
-    set -euo pipefail
-    APP={{ quote(app) }}
-    skel=/etc/skel/.config
-    mapfile -t known < <(find "${skel}" -mindepth 1 -maxdepth 1 ! -type l -printf '%f\n' | sed 's/\.toml$//' | sort)
-    if [[ "${APP}" == all ]]; then
-        apps=("${known[@]}")
-    elif printf '%s\n' "${known[@]}" | grep -qx -- "${APP}"; then
-        apps=("${APP}")
-    else
-        echo "Unknown app '${APP}'. Choose one of: ${known[*]} all" >&2
-        exit 1
-    fi
-    stamp="$(date +%Y%m%d-%H%M%S)"
-    for app in "${apps[@]}"; do
-        name="${app}"; [[ -e "${skel}/${name}" ]] || name="${app}.toml"
-        target="${HOME}/.config/${name}"
-        if [[ -e "${target}" ]]; then
-            backup="${target}.bak-${stamp}"; n=1
-            while [[ -e "${backup}" ]]; do backup="${target}.bak-${stamp}-$((n++))"; done
-            mv "${target}" "${backup}"
-            echo "Saved your ${name} as ${backup}"
-        fi
-        cp -a "${skel}/${name}" "${target}"
-        echo "Restored ${name} from the image defaults"
-    done
-
 # Verify the booted image's keyless cosign signature
 verify:
     #!/usr/bin/bash
@@ -79,8 +31,6 @@ verify:
     repo="$(jq -r '."image-name"' /usr/share/mercury/image-info.json)"
     vendor="$(jq -r '."image-vendor"' /usr/share/mercury/image-info.json)"
     echo "Verifying ${name}@${digest}"
-    # GitHub keeps the owner's capitalisation in the certificate; image names
-    # are lowercase, so match case-insensitively.
     podman run --rm ghcr.io/sigstore/cosign/cosign:v3.1.4@sha256:0f06154836d2de34f887a5c273506d52ca43edaa1d9e53e6510fa78a48f69c2d verify \
         --certificate-identity-regexp "(?i)^https://github\\.com/${vendor}/${repo}/\\.github/workflows/build\\.yml@refs/heads/main\$" \
         --certificate-oidc-issuer https://token.actions.githubusercontent.com \

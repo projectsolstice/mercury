@@ -18,18 +18,8 @@ DEFAULT_HOMED_DIR = Path("/var/lib/systemd/home")
 DEFAULT_PASSWD = Path("/etc/passwd")
 DEFAULT_GREETD_CONFIG = Path("/etc/greetd/config.toml")
 DEFAULT_LIVE_HOME = Path("/home/live")
-
 LIVE_USER = "live"
-LIVE_SESSION_CMD = "/usr/bin/niri-session"
-LIVE_INITIAL_SESSION = (
-    "\n[initial_session]\n"
-    f'command = "{LIVE_SESSION_CMD}"\n'
-    f'user = "{LIVE_USER}"\n'
-)
-
-HUMAN_UID_MIN = 1000
-HUMAN_UID_MAX = 60000
-NOLOGIN_SHELLS = ("/nologin", "/false")
+LIVE_INITIAL_SESSION = '\n[initial_session]\ncommand = "/usr/bin/niri-session"\nuser = "live"\n'
 
 
 def read_cmdline_tokens(cmdline_path: Path) -> set[str]:
@@ -39,40 +29,19 @@ def read_cmdline_tokens(cmdline_path: Path) -> set[str]:
         return set()
 
 
-def _passwd_has_user(passwd_path: Path, username: str) -> bool:
-    try:
-        lines = passwd_path.read_text(encoding="utf-8").splitlines()
-    except OSError:
-        return False
-    prefix = f"{username}:"
-    return any(line.startswith(prefix) for line in lines)
-
-
-def has_human_user(
-    homed_dir: Path = DEFAULT_HOMED_DIR,
-    passwd_path: Path = DEFAULT_PASSWD,
-) -> bool:
-    if homed_dir.is_dir():
-        for entry in homed_dir.iterdir():
-            if entry.name.endswith(".identity") and entry.is_file():
-                return True
+def has_human_user(homed_dir: Path = DEFAULT_HOMED_DIR, passwd_path: Path = DEFAULT_PASSWD) -> bool:
+    if homed_dir.is_dir() and any(e.name.endswith(".identity") and e.is_file() for e in homed_dir.iterdir()):
+        return True
     try:
         lines = passwd_path.read_text(encoding="utf-8").splitlines()
     except OSError:
         return False
     for line in lines:
         parts = line.split(":")
-        if len(parts) < 7:
-            continue
-        try:
-            uid = int(parts[2])
-        except ValueError:
-            continue
-        shell = parts[6].strip()
-        if HUMAN_UID_MIN <= uid < HUMAN_UID_MAX and not any(
-            shell.endswith(suffix) for suffix in NOLOGIN_SHELLS
-        ):
-            return True
+        if len(parts) >= 7 and parts[2].isdigit():
+            uid, shell = int(parts[2]), parts[6].strip()
+            if 1000 <= uid < 60000 and not shell.endswith(("/nologin", "/false")):
+                return True
     return False
 
 
@@ -85,37 +54,8 @@ def _atomic_touch(path: Path, mode: int = 0o644) -> None:
         os.chmod(tmp, mode)
         os.replace(tmp, path)
     except Exception:
-        try:
-            tmp.unlink()
-        except OSError:
-            pass
+        tmp.unlink(missing_ok=True)
         raise
-
-
-def _configure_greetd_autologin(greetd_config: Path) -> None:
-    existing = greetd_config.read_text(encoding="utf-8") if greetd_config.exists() else ""
-    if "[initial_session]" in existing:
-        return
-    greetd_config.parent.mkdir(parents=True, exist_ok=True)
-    updated = existing.rstrip() + "\n" + LIVE_INITIAL_SESSION if existing.strip() else LIVE_INITIAL_SESSION.lstrip()
-    greetd_config.write_text(updated, encoding="utf-8")
-
-
-def _seed_live_triton_config(live_home: Path, uid: int | None = None, gid: int | None = None) -> None:
-    config_path = live_home / ".config" / "triton" / "config.json"
-    if config_path.exists():
-        return
-    config_path.parent.mkdir(parents=True, exist_ok=True)
-    config_path.write_text(
-        json.dumps({"lock": {"auto_lock": False}}, indent=2) + "\n",
-        encoding="utf-8",
-    )
-    if uid is not None and gid is not None:
-        for path in (live_home / ".config", config_path.parent, config_path):
-            try:
-                os.chown(path, uid, gid)
-            except OSError:
-                pass
 
 
 def setup_live_session(
@@ -125,24 +65,32 @@ def setup_live_session(
     live_home: Path = DEFAULT_LIVE_HOME,
     create_user: bool = True,
 ) -> None:
-    """Provision the ephemeral live desktop user and greetd autologin."""
-    uid: int | None = None
-    gid: int | None = None
+    uid = gid = None
     if create_user:
-        if not _passwd_has_user(passwd_path, LIVE_USER):
-            subprocess.run(
-                ["useradd", "-m", "-G", "wheel", "-c", "Live User", LIVE_USER],
-                check=True,
-            )
+        existing_passwd = passwd_path.read_text(encoding="utf-8").splitlines() if passwd_path.exists() else []
+        if not any(line.startswith(f"{LIVE_USER}:") for line in existing_passwd):
+            subprocess.run(["useradd", "-m", "-G", "wheel", "-c", "Live User", LIVE_USER], check=True)
             subprocess.run(["passwd", "-d", LIVE_USER], check=True)
         try:
             entry = pwd.getpwnam(LIVE_USER)
-            uid, gid = entry.pw_uid, entry.pw_gid
-            live_home = Path(entry.pw_dir)
+            uid, gid, live_home = entry.pw_uid, entry.pw_gid, Path(entry.pw_dir)
         except KeyError:
             pass
-    _seed_live_triton_config(live_home, uid=uid, gid=gid)
-    _configure_greetd_autologin(greetd_config)
+    cfg = live_home / ".config/triton/config.json"
+    if not cfg.exists():
+        cfg.parent.mkdir(parents=True, exist_ok=True)
+        cfg.write_text(json.dumps({"lock": {"auto_lock": False}}, indent=2) + "\n", encoding="utf-8")
+        if uid is not None and gid is not None:
+            for p in (live_home / ".config", cfg.parent, cfg):
+                try:
+                    os.chown(p, uid, gid)
+                except OSError:
+                    pass
+    existing = greetd_config.read_text(encoding="utf-8") if greetd_config.exists() else ""
+    if "[initial_session]" not in existing:
+        greetd_config.parent.mkdir(parents=True, exist_ok=True)
+        updated = existing.rstrip() + "\n" + LIVE_INITIAL_SESSION if existing.strip() else LIVE_INITIAL_SESSION.lstrip()
+        greetd_config.write_text(updated, encoding="utf-8")
 
 
 def determine_mode(
@@ -158,20 +106,11 @@ def determine_mode(
     tokens = read_cmdline_tokens(cmdline_path)
     run_dir.mkdir(parents=True, exist_ok=True)
     os.chmod(run_dir, 0o755)
-
-    live_marker = run_dir / "live-mode"
-    oobe_marker = run_dir / "oobe-active"
-    complete_marker = state_dir / "oobe-complete"
-
-    for marker in (live_marker, oobe_marker):
-        try:
-            marker.unlink()
-        except FileNotFoundError:
-            pass
+    live_marker, oobe_marker, complete_marker = run_dir / "live-mode", run_dir / "oobe-active", state_dir / "oobe-complete"
+    live_marker.unlink(missing_ok=True)
+    oobe_marker.unlink(missing_ok=True)
 
     if "mercury.live=1" in tokens:
-        # Mode 0755 so org.triton.Installer.desktop's TryExec=/run/mercury/live-mode
-        # lists the installer in the launcher strictly in live sessions.
         _atomic_touch(live_marker, 0o755)
         if greetd_config is not None or live_home is not None:
             setup_live_session(
@@ -181,20 +120,17 @@ def determine_mode(
                 create_user=create_live_user,
             )
         return "live"
-
     if "mercury.oobe=0" in tokens or complete_marker.exists():
         return "greeter"
-
     if has_human_user(homed_dir=homed_dir, passwd_path=passwd_path):
         _atomic_touch(complete_marker, 0o644)
         return "greeter"
-
     _atomic_touch(oobe_marker, 0o644)
     return "oobe"
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Compute Mercury boot session mode")
+    parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--cmdline", type=Path, default=DEFAULT_CMDLINE)
     parser.add_argument("--state-dir", type=Path, default=DEFAULT_STATE_DIR)
     parser.add_argument("--run-dir", type=Path, default=DEFAULT_RUN_DIR)
@@ -203,15 +139,10 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--greetd-config", type=Path, default=DEFAULT_GREETD_CONFIG)
     parser.add_argument("--live-home", type=Path, default=DEFAULT_LIVE_HOME)
     args = parser.parse_args(argv)
-
     mode = determine_mode(
-        cmdline_path=args.cmdline,
-        state_dir=args.state_dir,
-        run_dir=args.run_dir,
-        homed_dir=args.homed_dir,
-        passwd_path=args.passwd,
-        greetd_config=args.greetd_config,
-        live_home=args.live_home,
+        cmdline_path=args.cmdline, state_dir=args.state_dir, run_dir=args.run_dir,
+        homed_dir=args.homed_dir, passwd_path=args.passwd,
+        greetd_config=args.greetd_config, live_home=args.live_home,
     )
     print(f"mercury-oobe-state: mode={mode}")
     return 0

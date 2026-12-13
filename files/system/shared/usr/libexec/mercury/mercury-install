@@ -45,45 +45,40 @@ def command(*args, input_bytes=None, capture=False, check=True, quiet=False):
 
 
 def lsblk():
-    args = ("lsblk", "-J", "-b", "-o")
-    result = command(*args, LSBLK_COLUMNS, capture=True, check=False, quiet=True)
-    if result.returncode:
-        result = command(*args, LSBLK_COLUMNS.replace(",MOUNTPOINTS", ""), capture=True)
-    return json.loads(result.stdout)["blockdevices"]
+    res = command("lsblk", "-J", "-b", "-o", LSBLK_COLUMNS, capture=True, check=False, quiet=True)
+    if res.returncode:
+        res = command("lsblk", "-J", "-b", "-o", LSBLK_COLUMNS.replace(",MOUNTPOINTS", ""), capture=True)
+    return json.loads(res.stdout)["blockdevices"]
 
 
 def walk_devices(devices):
-    for device in devices:
-        yield device
-        yield from walk_devices(device.get("children", []))
+    for dev in devices:
+        yield dev
+        yield from walk_devices(dev.get("children", []))
 
 
 def mount_source(path, selector):
-    result = command(
-        "findmnt", "-n", "-o", "SOURCE", selector, path,
-        capture=True, check=path == "/" and selector == "--mountpoint",
-    )
-    return result.stdout.decode().strip().split("[", 1)[0]
+    res = command("findmnt", "-n", "-o", "SOURCE", selector, path,
+                  capture=True, check=path == "/" and selector == "--mountpoint")
+    return res.stdout.decode().strip().split("[", 1)[0]
 
 
 def backing_disks(devices):
-    paths = {}
-    parents = {}
+    paths, parents = {}, {}
 
     def index(items, parent=None):
         for item in items:
             path = os.path.realpath(item["path"])
             paths[path] = item
-            upstream = parents.setdefault(path, set())
+            up = parents.setdefault(path, set())
             if parent:
-                upstream.add(parent)
+                up.add(parent)
             if item.get("pkname"):
-                upstream.add(os.path.realpath(os.path.join("/dev", item["pkname"])))
+                up.add(os.path.realpath(os.path.join("/dev", item["pkname"])))
             index(item.get("children", []), path)
 
     index(devices)
-    excluded = set()
-    visited = set()
+    excluded, visited = set(), set()
 
     def follow(source):
         if not source.startswith("/dev/"):
@@ -92,22 +87,19 @@ def backing_disks(devices):
         if path in visited:
             return
         visited.add(path)
-        device = paths.get(path, {})
-        name = device.get("name", os.path.basename(path))
-        if device.get("type") in ("disk", "loop") or name.startswith("loop"):
+        dev = paths.get(path, {})
+        name = dev.get("name", os.path.basename(path))
+        if dev.get("type") in ("disk", "loop") or name.startswith("loop"):
             excluded.add(path)
         if name.startswith("loop"):
-            backing_file = Path("/sys/class/block", name, "loop/backing_file")
             try:
-                backing = backing_file.read_text().rstrip("\n")
+                backing = Path("/sys/class/block", name, "loop/backing_file").read_text().rstrip("\n")
             except FileNotFoundError:
                 backing = ""
             if backing:
                 follow(mount_source(backing, "--target"))
         if path not in paths:
-            result = command("lsblk", "-n", "-o", "PKNAME", "--", path,
-                             capture=True, check=False)
-            for parent in result.stdout.decode().split():
+            for parent in command("lsblk", "-n", "-o", "PKNAME", "--", path, capture=True, check=False).stdout.decode().split():
                 follow(os.path.join("/dev", parent))
         for parent in parents.get(path, ()):
             follow(parent)
@@ -123,18 +115,12 @@ def flag(value):
 
 def eligible(device, excluded, allow_loop=False):
     name = device["name"]
-    loop_allowed = allow_loop and device["type"] == "loop" and re.fullmatch(r"loop[0-9]+", name)
-    whole_disk = device["type"] == "disk" and not name.startswith(EXCLUDED_PREFIXES)
-    return (
-        (whole_disk or loop_allowed)
-        and int(device.get("size") or 0) > 0
-        and not flag(device.get("ro"))
-        and os.path.realpath(device["path"]) not in excluded
-    )
+    loop_ok = allow_loop and device["type"] == "loop" and re.fullmatch(r"loop[0-9]+", name)
+    whole = device["type"] == "disk" and not name.startswith(EXCLUDED_PREFIXES)
+    return (whole or loop_ok) and int(device.get("size") or 0) > 0 and not flag(device.get("ro")) and os.path.realpath(device["path"]) not in excluded
 
 
 def disk_sequence(name):
-    """The kernel gives a replacement disk a new number even if its path is reused."""
     try:
         return int(Path("/sys/class/block", name, "diskseq").read_bytes())
     except (OSError, ValueError):
@@ -142,44 +128,31 @@ def disk_sequence(name):
 
 
 def in_use(device):
-    return any(d.get("mountpoint") or any(d.get("mountpoints") or [])
-               for d in walk_devices([device]))
+    return any(d.get("mountpoint") or any(d.get("mountpoints") or []) for d in walk_devices([device]))
 
 
 def list_disks(devices, excluded):
     return [
         {
-            "path": disk["path"],
-            "name": disk["name"],
-            "diskseq": disk_sequence(disk["name"]),
-            "model": (disk.get("model") or "").strip(),
-            "serial": (disk.get("serial") or "").strip(),
-            "size_bytes": int(disk["size"]),
-            "removable": flag(disk.get("rm")),
-            "transport": disk.get("tran") or "",
-            "rotational": flag(disk.get("rota")),
+            "path": d["path"], "name": d["name"], "diskseq": disk_sequence(d["name"]),
+            "model": (d.get("model") or "").strip(), "serial": (d.get("serial") or "").strip(),
+            "size_bytes": int(d["size"]), "removable": flag(d.get("rm")),
+            "transport": d.get("tran") or "", "rotational": flag(d.get("rota")),
             "partitions": [
-                {"path": part["path"], "size_bytes": int(part["size"]),
-                 "fstype": part.get("fstype"), "label": part.get("label")}
-                for part in disk.get("children", []) if part["type"] == "part"
+                {"path": p["path"], "size_bytes": int(p["size"]), "fstype": p.get("fstype"), "label": p.get("label")}
+                for p in d.get("children", []) if p["type"] == "part"
             ],
         }
-        for disk in devices if eligible(disk, excluded) and not in_use(disk)
-        and int(disk["size"]) > DEFAULT_ESP_MIB * 1024**2
+        for d in devices if eligible(d, excluded) and not in_use(d) and int(d["size"]) > DEFAULT_ESP_MIB * 1024**2
     ]
 
 
 def partition_path(disk, number):
-    separator = "p" if disk[-1].isdigit() else ""
-    return f"{disk}{separator}{number}"
+    return f"{disk}{'p' if disk[-1].isdigit() else ''}{number}"
 
 
 def partition_script(esp_size):
-    return (
-        "label: gpt\n\n"
-        f'size={esp_size}M, type={ESP_GUID}, name="MERCURY_ESP"\n'
-        f'type={ROOT_GUID}, name="mercury-root"\n'
-    ).encode()
+    return f'label: gpt\n\nsize={esp_size}M, type={ESP_GUID}, name="MERCURY_ESP"\ntype={ROOT_GUID}, name="mercury-root"\n'.encode()
 
 
 def is_block_device(path):
@@ -193,26 +166,23 @@ def validate_disk(disk, allow_loop, esp_size, expected_sequence=None):
     if not disk.startswith("/dev/") or not is_block_device(disk):
         raise InstallError(f"{disk} is not a block device under /dev")
     devices = lsblk()
-    excluded = backing_disks(devices)
-    target = next((device for device in devices if os.path.realpath(device["path"]) == disk), None)
-    if target is None or not eligible(target, excluded, allow_loop):
+    target = next((d for d in devices if os.path.realpath(d["path"]) == disk), None)
+    if target is None or not eligible(target, backing_disks(devices), allow_loop):
         raise InstallError(f"{disk} is not an eligible whole disk")
     if expected_sequence is not None and disk_sequence(target["name"]) != expected_sequence:
         raise InstallError("The selected drive changed. Scan again and choose a drive.")
     if in_use(target):
         raise InstallError(f"{disk} is currently in use by a mount or swap")
-    if int(target["size"]) <= esp_size * 1024 ** 2:
+    if int(target["size"]) <= esp_size * 1024**2:
         raise InstallError(f"{disk} has insufficient space for a {esp_size} MiB ESP and root partition")
     return target["type"] == "loop"
 
 
 @contextmanager
 def lock_disk(disk):
-    # Keep installer locks separate from the block-device locks used by udev.
-    locks = Path("/run/mercury-install")
-    locks.mkdir(mode=0o700, exist_ok=True)
-    device = os.stat(disk).st_rdev
-    with (locks / f"{os.major(device)}:{os.minor(device)}").open("a") as lock:
+    MOUNT_PARENT.mkdir(mode=0o700, exist_ok=True)
+    dev = os.stat(disk).st_rdev
+    with (MOUNT_PARENT / f"{os.major(dev)}:{os.minor(dev)}").open("a") as lock:
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError as exc:
@@ -236,10 +206,7 @@ def read_passphrase(fd):
 
 
 def valid_hostname(name):
-    return 0 < len(name) <= 253 and all(
-        re.fullmatch(r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?", label)
-        for label in name.split(".")
-    )
+    return 0 < len(name) <= 253 and all(re.fullmatch(r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?", lbl) for lbl in name.split("."))
 
 
 def validate_options(args):
@@ -265,24 +232,21 @@ def validate_options(args):
         if not (layout / "oci-layout").is_file() or not (layout / "index.json").is_file():
             raise InstallError(f"source OCI image layout is missing or incomplete: {source}")
     tools = ["lsblk", "findmnt", "wipefs", "sfdisk", "partprobe", "mkfs.vfat",
-             "mkfs.btrfs", "blkid", "mount", "umount", "bootc", "sync"]
-    if args.encrypt:
-        tools.append("cryptsetup")
-    if missing := [tool for tool in tools if not shutil.which(tool)]:
+             "mkfs.btrfs", "blkid", "mount", "umount", "bootc", "sync"] + (["cryptsetup"] if args.encrypt else [])
+    if missing := [t for t in tools if not shutil.which(t)]:
         raise InstallError(f"required tools missing: {', '.join(missing)}")
 
 
 def partition_disk(disk, esp_size, is_loop, parts):
     command("wipefs", "-a", disk)
-    command("sfdisk", "--wipe", "always", "--wipe-partitions", "always", disk,
-            input_bytes=partition_script(esp_size))
+    command("sfdisk", "--wipe", "always", "--wipe-partitions", "always", disk, input_bytes=partition_script(esp_size))
     command("partprobe", disk, check=not is_loop)
     if shutil.which("partx"):
         command("partx", "-u", disk, check=False)
     if shutil.which("udevadm") and Path("/run/udev/control").exists():
         command("udevadm", "settle", check=False)
     deadline = time.monotonic() + 10
-    while not all(is_block_device(part) for part in parts):
+    while not all(is_block_device(p) for p in parts):
         if time.monotonic() >= deadline:
             raise InstallError(f"partition devices did not appear on {disk}")
         time.sleep(0.1)
@@ -299,37 +263,36 @@ def wifi_profiles():
     profiles = {}
     for path in sorted(WIFI_DIRECTORY.glob("*.nmconnection")):
         data = path.read_bytes()
-        config = configparser.ConfigParser(interpolation=None, default_section="")
-        config.optionxform = str
+        cfg = configparser.ConfigParser(interpolation=None, default_section="")
+        cfg.optionxform = str
         try:
-            config.read_string(data.decode())
+            cfg.read_string(data.decode())
         except (UnicodeError, configparser.Error):
             continue
-        if config.has_section("connection") and config["connection"].get("type") == "wifi":
+        if cfg.has_section("connection") and cfg["connection"].get("type") == "wifi":
             profiles[path.name] = data
     return profiles
 
 
 def write_config(path, data, mode):
-    # Replace atomically so credentials are never written into an existing file.
     with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as stream:
-        temporary = Path(stream.name)
+        tmp = Path(stream.name)
         try:
             os.fchmod(stream.fileno(), mode)
             os.fchown(stream.fileno(), 0, 0)
             stream.write(data)
             stream.close()
-            temporary.replace(path)
+            tmp.replace(path)
         finally:
-            temporary.unlink(missing_ok=True)
+            tmp.unlink(missing_ok=True)
 
 
 def cleanup(action, *args):
-    preserving_error = sys.exc_info()[0] is not None
+    preserving = sys.exc_info()[0] is not None
     try:
         action(*args)
     except (OSError, subprocess.SubprocessError) as exc:
-        if not preserving_error:
+        if not preserving:
             raise
         print(f"Cleanup failed: {exc}", file=sys.stderr)
 
@@ -341,7 +304,6 @@ def work_directory():
     try:
         yield path
     finally:
-        # A failed unmount must never lead to recursively deleting the deployment.
         cleanup(path.rmdir)
 
 
@@ -354,15 +316,11 @@ def mounted(target, *args, recursive=False):
         yield
     finally:
         if ready or os.path.ismount(target):
-            options = ("-R",) if recursive else ()
-            cleanup(command, "umount", *options, str(target))
+            cleanup(command, "umount", *(("-R",) if recursive else ()), str(target))
 
 
 def generate_recovery_key():
-    return "-".join(
-        "".join(secrets.choice(RECOVERY_ALPHABET) for _ in range(4))
-        for _ in range(8)
-    )
+    return "-".join("".join(secrets.choice(RECOVERY_ALPHABET) for _ in range(4)) for _ in range(8))
 
 
 def enroll_recovery_key(root, passphrase, recovery_key):
@@ -373,40 +331,27 @@ def enroll_recovery_key(root, passphrase, recovery_key):
             os.fchmod(stream.fileno(), 0o600)
             stream.write(recovery_key.encode("utf-8"))
             stream.close()
-            command(
-                "cryptsetup", "luksAddKey", "--batch-mode", "--key-file", "-",
-                root, str(key_path), input_bytes=passphrase,
-            )
+            command("cryptsetup", "luksAddKey", "--batch-mode", "--key-file", "-", root, str(key_path), input_bytes=passphrase)
         finally:
             key_path.unlink(missing_ok=True)
 
 
 def configure(mnt, hostname, no_wifi_handoff, *, encrypted=False):
     profiles = {} if no_wifi_handoff else wifi_profiles()
-    handoff = {
-        "installed_from_live": True,
-        "encrypted": bool(encrypted),
-        "wifi_profiles_copied": len(profiles),
-    }
+    handoff = {"installed_from_live": True, "encrypted": bool(encrypted), "wifi_profiles_copied": len(profiles)}
     if hostname is not None:
         handoff["hostname"] = hostname
-    with work_directory() as deploy:
-        with mounted(deploy, "bootc", "install", "mount", "--sysroot", str(mnt),
-                     "--latest", recursive=True):
-            if profiles:
-                destination = deploy / "etc/NetworkManager/system-connections"
-                destination.mkdir(parents=True, exist_ok=True, mode=0o700)
-                for name, data in profiles.items():
-                    write_config(destination / name, data, 0o600)
-            if hostname is not None:
-                write_config(deploy / "etc/hostname", (hostname + "\n").encode(), 0o644)
-            handoff_path = deploy / HANDOFF_RELPATH
-            handoff_path.parent.mkdir(parents=True, exist_ok=True, mode=0o755)
-            write_config(
-                handoff_path,
-                (json.dumps(handoff, sort_keys=True) + "\n").encode("utf-8"),
-                0o644,
-            )
+    with work_directory() as deploy, mounted(deploy, "bootc", "install", "mount", "--sysroot", str(mnt), "--latest", recursive=True):
+        if profiles:
+            dst = deploy / "etc/NetworkManager/system-connections"
+            dst.mkdir(parents=True, exist_ok=True, mode=0o700)
+            for name, data in profiles.items():
+                write_config(dst / name, data, 0o600)
+        if hostname is not None:
+            write_config(deploy / "etc/hostname", (hostname + "\n").encode(), 0o644)
+        hp = deploy / HANDOFF_RELPATH
+        hp.parent.mkdir(parents=True, exist_ok=True, mode=0o755)
+        write_config(hp, (json.dumps(handoff, sort_keys=True) + "\n").encode("utf-8"), 0o644)
     return len(profiles)
 
 
@@ -420,40 +365,20 @@ def oci_source_bytes(source_imgref):
     blobs = layout / "blobs"
     if not blobs.is_dir():
         return 0
-    total = 0
-    for root_dir, _, files in os.walk(blobs):
-        for name in files:
-            try:
-                total += (Path(root_dir) / name).stat().st_size
-            except OSError:
-                pass
-    return total
+    return sum((Path(r) / f).stat().st_size for r, _, fs in os.walk(blobs) for f in fs if (Path(r) / f).exists())
 
 
 def report_copy_activity(mnt, stage, stopped, expected_bytes=0):
-    # bootc 1.17 does not expose progress-fd for composefs installs. Measure
-    # actual bytes written to the freshly formatted btrfs target and map them
-    # smoothly across 52%..85% when the offline OCI size is known.
-    last = 0
-    estimate = int(expected_bytes * 1.15) if expected_bytes > 0 else 0
+    last, estimate = 0, int(expected_bytes * 1.15) if expected_bytes > 0 else 0
     while not stopped.wait(0.5):
         try:
-            stats = os.statvfs(mnt)
+            st = os.statvfs(mnt)
         except OSError:
             continue
-        used = (stats.f_blocks - stats.f_bfree) * stats.f_frsize
+        used = (st.f_blocks - st.f_bfree) * st.f_frsize
         if used > last:
-            if estimate > 0:
-                fraction = min(used / estimate, 0.97)
-                percent = 52 + int(33 * fraction)
-            else:
-                percent = 50
-            stage(
-                "install",
-                percent,
-                f"Writing the system · {used / 1024**2:,.0f} MiB on disk",
-                written_bytes=used,
-            )
+            pct = 52 + int(33 * min(used / estimate, 0.97)) if estimate > 0 else 50
+            stage("install", pct, f"Writing the system · {used / 1024**2:,.0f} MiB on disk", written_bytes=used)
             last = used
 
 
@@ -461,13 +386,10 @@ def install(args, stage):
     stage("validate", 5, "Checking the target disk and installation tools")
     validate_options(args)
     disk = os.path.realpath(args.disk)
-    # Validate before opening the device, then refresh mount and device state
-    # under the lock before the first write.
     validate_disk(disk, args.allow_loop, args.esp_size_mib, args.expect_diskseq)
     passphrase = read_passphrase(args.passphrase_fd) if args.encrypt else None
-    esp, root = (partition_path(disk, number) for number in (1, 2))
-    luks_uuid = None
-    recovery_key = None
+    esp, root = partition_path(disk, 1), partition_path(disk, 2)
+    luks_uuid = recovery_key = None
     root_block = root
     with lock_disk(disk), ExitStack() as resources:
         is_loop = validate_disk(disk, args.allow_loop, args.esp_size_mib, args.expect_diskseq)
@@ -485,8 +407,7 @@ def install(args, stage):
             mapper = f"mercury-install-root-{uuid4().hex}"
             root_block = f"/dev/mapper/{mapper}"
             try:
-                command("cryptsetup", "open", "--allow-discards", "--key-file", "-", root,
-                        mapper, input_bytes=passphrase)
+                command("cryptsetup", "open", "--allow-discards", "--key-file", "-", root, mapper, input_bytes=passphrase)
             except BaseException:
                 if is_block_device(root_block):
                     cleanup(command, "cryptsetup", "close", mapper)
@@ -507,23 +428,17 @@ def install(args, stage):
         resources.enter_context(mounted(efi, "mount", "-t", "vfat", esp))
 
         stage("install", 50, "Installing the Mercury image")
-        bootc = [
-            "bootc", "install", "to-filesystem", "--source-imgref", args.source_imgref,
-            "--target-imgref", args.target_imgref, "--bootloader", "systemd",
-            "--skip-fetch-check", "--skip-finalize", "--karg", "systemd.firstboot=no",
-        ]
+        bootc = ["bootc", "install", "to-filesystem", "--source-imgref", args.source_imgref,
+                 "--target-imgref", args.target_imgref, "--bootloader", "systemd",
+                 "--skip-fetch-check", "--skip-finalize", "--karg", "systemd.firstboot=no"]
         if args.generic_image:
             bootc.append("--generic-image")
         if luks_uuid:
-            bootc.extend(("--karg", f"rd.luks.name={luks_uuid}=mercury-root",
-                          "--karg", f"rd.luks.options={luks_uuid}=discard"))
+            bootc.extend(("--karg", f"rd.luks.name={luks_uuid}=mercury-root", "--karg", f"rd.luks.options={luks_uuid}=discard"))
         for karg in args.extra_karg:
             bootc.extend(("--karg", karg))
         stopped = threading.Event()
-        expected = oci_source_bytes(args.source_imgref)
-        reporter = threading.Thread(
-            target=report_copy_activity, args=(mnt, stage, stopped, expected)
-        )
+        reporter = threading.Thread(target=report_copy_activity, args=(mnt, stage, stopped, oci_source_bytes(args.source_imgref)))
         reporter.start()
         try:
             command(*bootc, str(mnt))
@@ -548,10 +463,9 @@ def install(args, stage):
 
 def parse_args(argv):
     parser = argparse.ArgumentParser(description=__doc__)
-    subcommands = parser.add_subparsers(dest="subcommand", required=True)
-    disks = subcommands.add_parser("list-disks")
-    disks.add_argument("--json", action="store_true")
-    run = subcommands.add_parser("run")
+    sub = parser.add_subparsers(dest="subcommand", required=True)
+    sub.add_parser("list-disks").add_argument("--json", action="store_true")
+    run = sub.add_parser("run")
     run.add_argument("--disk", required=True)
     run.add_argument("--expect-diskseq", type=int)
     run.add_argument("--encrypt", action="store_true")
@@ -572,17 +486,13 @@ def parse_args(argv):
 def main(argv=None):
     args = parse_args(argv)
     current_stage = "list-disks"
-
-    def emit(event):
-        print(json.dumps(event), flush=True)
+    emit = lambda ev: print(json.dumps(ev), flush=True)
 
     def stage(name, percent, message, **extra):
         nonlocal current_stage
         current_stage = name
         if args.json:
-            payload = {"event": "stage", "stage": name, "percent": percent, "message": message}
-            payload.update(extra)
-            emit(payload)
+            emit({"event": "stage", "stage": name, "percent": percent, "message": message, **extra})
         else:
             print(f"{percent:3}%  {message}", flush=True)
 
@@ -594,23 +504,16 @@ def main(argv=None):
                 emit({"disks": disks})
             else:
                 print(f"{'DISK':<22} {'SIZE (GiB)':>10}  {'TRANSPORT':<10} MODEL")
-                for disk in disks:
-                    print(f"{disk['path']:<22} {disk['size_bytes'] / 1024**3:10.1f}  "
-                          f"{disk['transport']:<10} {disk['model']}")
+                for d in disks:
+                    print(f"{d['path']:<22} {d['size_bytes'] / 1024**3:10.1f}  {d['transport']:<10} {d['model']}")
         else:
             result = install(args, stage)
-            if args.json:
-                emit(result)
-            else:
-                print(f"Mercury installed on {result['disk']}.")
+            emit(result) if args.json else print(f"Mercury installed on {result['disk']}.")
     except BrokenPipeError:
         return 0
     except (InstallError, OSError, subprocess.SubprocessError, ValueError, KeyboardInterrupt) as exc:
-        message = str(exc) if not isinstance(exc, KeyboardInterrupt) else "Installation interrupted"
-        if args.json:
-            emit({"event": "error", "stage": current_stage, "message": message})
-        else:
-            print(message, file=sys.stderr)
+        msg = "Installation interrupted" if isinstance(exc, KeyboardInterrupt) else str(exc)
+        emit({"event": "error", "stage": current_stage, "message": msg}) if args.json else print(msg, file=sys.stderr)
         return 1
     return 0
 

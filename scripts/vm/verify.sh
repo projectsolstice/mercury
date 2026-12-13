@@ -34,7 +34,7 @@ verify_guest() {
     check triton-session 'systemctl --global is-enabled triton.service'
     check niri-defaults 'niri validate --config /etc/skel/.config/niri/config.kdl'
     check niri-greeter-config 'niri validate --config /etc/greetd/triton-niri.kdl'
-    check niri-oobe-config 'niri validate --config /usr/share/mercury/greetd/oobe-niri.kdl'
+    check niri-oobe-config 'niri validate --config /usr/share/mercury/greetd/triton-oobe-niri.kdl'
     check oobe-helpers 'test -x /usr/libexec/mercury/oobe-state -a -x /usr/libexec/mercury/mercury-oobe-finish -a -x /usr/bin/mercury-install'
     check pam-homed-greetd 'grep -Fq pam_systemd_home.so /etc/pam.d/greetd'
     check pam-oo7-greetd 'grep -Fq pam_oo7.so /etc/pam.d/greetd'

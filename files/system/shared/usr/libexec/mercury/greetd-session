@@ -1,41 +1,16 @@
 #!/usr/bin/bash
-# Dispatch greetd's default_session between first-boot OOBE and the normal
-# Triton greeter based on root-owned boot markers under /run/mercury/.
-# Live ISO boots bypass default_session via greetd's [initial_session] into a
-# full niri + Triton desktop session for the ephemeral `live` user.
+# Dispatch greetd's default_session between Triton OOBE and Triton greeter.
 set -uo pipefail
 
 RUN_DIR="${MERCURY_RUN_DIR:-/run/mercury}"
 GREETD_SHARE="${MERCURY_GREETD_SHARE:-/usr/share/mercury/greetd}"
-LIBEXEC_DIR="${MERCURY_LIBEXEC_DIR:-/usr/libexec/mercury}"
 
 if [ -f "${RUN_DIR}/oobe-active" ]; then
     triton_kdl="${GREETD_SHARE}/triton-oobe-niri.kdl"
-    fallback_kdl="${GREETD_SHARE}/oobe-niri.kdl"
-    fallback_tui="${LIBEXEC_DIR}/mercury-oobe-tui"
-
-    if [ "${MERCURY_OOBE_UI:-auto}" != "tui" ] &&
-        command -v niri >/dev/null 2>&1 &&
-        command -v triton >/dev/null 2>&1 &&
-        [ -r "$triton_kdl" ] &&
-        triton oobe --help >/dev/null 2>&1; then
-        failed="${XDG_RUNTIME_DIR:-/tmp}/triton-oobe-failed"
-        rm -f "$failed"
-        if command -v systemd-cat >/dev/null 2>&1; then
-            if TRITON_SETUP_FAILED="$failed" systemd-cat -t mercury-oobe niri --config "$triton_kdl" && [ ! -e "$failed" ]; then
-                exit 0
-            fi
-        elif TRITON_SETUP_FAILED="$failed" niri --config "$triton_kdl" && [ ! -e "$failed" ]; then
-            exit 0
-        fi
+    if command -v systemd-cat >/dev/null 2>&1; then
+        exec systemd-cat -t mercury-oobe niri --config "$triton_kdl"
     fi
-
-    if command -v niri >/dev/null 2>&1 && command -v ghostty >/dev/null 2>&1 && [ -r "$fallback_kdl" ]; then
-        if niri --config "$fallback_kdl"; then
-            exit 0
-        fi
-    fi
-    exec "$fallback_tui"
+    exec niri --config "$triton_kdl"
 fi
 
 exec /usr/bin/triton-greeter-session

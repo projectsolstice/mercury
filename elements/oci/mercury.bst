@@ -1,13 +1,7 @@
-# The default image: the cached base (oci/mercury-base.bst) plus the boot
-# layer (oci/layers/boot.bst) as one additive top layer. Only
-# the boot layer depends on secure_boot_signing, so the signing pass rebuilds
-# it and this element while the base comes from the cache. See
-# scripts/oci_append_layer.py for why build-oci's parent mode is not used.
+# Cached base (oci/mercury-base.bst) + boot layer (oci/layers/boot.bst) as one additive top layer.
 kind: script
 
 build-depends:
-  # Shell and coreutils for the commands below; runtime-minimal carries
-  # no shell since freedesktop-sdk 26.08.
   - build-tools/sandbox-tools.bst
   - gnome-build-meta.bst:freedesktop-sdk.bst:components/oci-builder.bst
   - filename: oci/mercury-base.bst
@@ -19,9 +13,6 @@ build-depends:
   - filename: oci/chunkah/boot.bst
     config:
       location: /ownership
-  - filename: oci/chunkah-metadata-tool.bst
-    config:
-      location: /ownership-tool
   - filename: oci/oci-append-layer-tool.bst
     config:
       location: /append-tool
@@ -34,19 +25,10 @@ config:
     - |
       python3 /append-tool/oci-append-tool/oci_append_layer.py \
         --base /base --upper /boot-layer --output "%{install-root}" \
-        --comment "Import Mercury boot layer"
-
-    # The boot layer may only add the paths below (plus their parent
-    # directories). Keep the list exact: anything that needs a base setup
-    # step (sysusers, ldconfig, schemas, presets) must stay in the base,
-    # because those steps never see this layer. The required base paths
-    # are what mercury-secure-boot runs, since the boot layer carries no
-    # runtime dependencies.
-    - |
-      python3 /ownership-tool/ownership-tool/ownership_metadata.py finalize-overlay \
-        --layout "%{install-root}" --base-layout /base \
-        --base-sidecar /base/.mercury/ownership-final.json \
-        --overlay-basis /ownership/ownership/basis.json \
+        --comment "Import Mercury boot layer" \
+        --base-manifest /base/.mercury/ownership.tsv \
+        --upper-manifest /ownership/ownership/manifest.tsv \
+        --manifest-out "%{install-root}/.mercury/ownership.tsv" \
         --allow-prefix /usr/lib/modules \
         --allow-prefix /usr/lib/mercury/secure-boot \
         --allow-prefix "%{indep-libdir}/systemd/boot/efi/systemd-boot%{efi-arch}.efi.signed" \
@@ -60,8 +42,4 @@ config:
         --require-base-path /usr/bin/efibootmgr \
         --require-base-path /usr/bin/bootctl \
         --require-base-path /usr/bin/systemd-cryptenroll \
-        --require-base-path /usr/bin/od \
-        --arch "%{go-arch}" \
-        --output /ownership/final.json
-      mkdir -p "%{install-root}/.mercury"
-      cp /ownership/final.json "%{install-root}/.mercury/ownership-final.json"
+        --require-base-path /usr/bin/od

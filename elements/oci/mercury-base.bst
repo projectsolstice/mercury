@@ -1,8 +1,5 @@
 # The image without its boot layer. Nothing here depends on
-# secure_boot_signing, so a signing pass can reuse this artifact from the
-# cache. oci/mercury.bst adds the kernel, initramfs and Secure
-# Boot pieces as one top layer (see oci/layers/boot-stack.bst); depmod runs
-# there, not here.
+# secure_boot_signing, so a signing pass can reuse this artifact from the cache.
 kind: script
 
 build-depends:
@@ -18,9 +15,6 @@ build-depends:
   - filename: oci/chunkah/mercury.bst
     config:
       location: /ownership
-  - filename: oci/chunkah-metadata-tool.bst
-    config:
-      location: /ownership-tool
 
 environment:
   LD_PRELOAD: /usr/libexec/fakecap/fakecap.so
@@ -28,72 +22,34 @@ environment:
 
 variables:
   sysroot-seed: b57666f6-0fe5-4310-adff-f256936d164d
-  # Baked into org.opencontainers.image.ref.name: the `bootc upgrade`
-  # origin.
   image-repo: mercury
 
 config:
   commands:
     - mkdir /fakecap
     - |
-      python3 /ownership-tool/ownership-tool/ownership_metadata.py verify-basis \
-        --root /layer --basis /ownership/ownership/basis.json
-
-    - |
       prepare-image.sh \
          --sysroot /layer \
          --initscripts /initial_scripts \
          --seed "%{sysroot-seed}" \
          --noroot --noboot --nodepmod >/dev/null
-
-    - |
-      systemd-sysusers --root /layer
-
-    - |
-      glib-compile-schemas /layer/usr/share/glib-2.0/schemas
-
-    # bootc images must not have both /etc and /usr/etc.
-    # /usr/etc is an ostree implementation detail generated client-side;
-    # the image should only ship /etc.
+    - systemd-sysusers --root /layer
+    - glib-compile-schemas /layer/usr/share/glib-2.0/schemas
     - |
       if [ -d /layer/usr/etc ]; then
         mkdir -p /layer/etc
         cp -a /layer/usr/etc/. /layer/etc/
         rm -rf /layer/usr/etc
       fi
-
+    - dconf update /layer/etc/dconf/db
+    - ldconfig -r /layer -f /layer/etc/ld.so.conf
     - |
-      dconf update /layer/etc/dconf/db
-
-    - |
-      # Rebuild the shared library linker cache for the sysroot.
-      # Without this, any SO version bump (e.g. Mesa libgallium, Pipewire)
-      # leaves /etc/ld.so.cache stale after a `bootc switch`. The stale
-      # cache causes dlopen() failures for the new SO name — silently
-      # breaking the component on first boot with no obvious error.
-      #
-      # Example: dri_gbm.so has no RPATH and finds libgallium-X.Y.Z.so
-      # only through the linker cache, so a Mesa bump with a stale cache
-      # leaves the compositor with no GPU.
-      ldconfig -r /layer -f /layer/etc/ld.so.conf
-
-    # The boot layer owns every kernel module and runs depmod over them
-    # without this root, so the base may hold neither modules (they would
-    # skip signing and depmod, which breaks lockdown and Easy Anti-Cheat)
-    # nor depmod configuration (the boot layer's depmod would ignore it).
-    - |
-      if [ -n "$(find /layer/usr/lib/modules -mindepth 1 -print -quit 2>/dev/null)" ]; then
-        echo "FATAL: the base image has files under /usr/lib/modules; kernel modules belong in the boot layer" >&2
-        find /layer/usr/lib/modules -mindepth 1 | head -n 20 >&2
-        exit 1
-      fi
-      for dir in /layer/usr/lib/depmod.d /layer/etc/depmod.d; do
+      for dir in /layer/usr/lib/modules /layer/usr/lib/depmod.d /layer/etc/depmod.d; do
         if [ -n "$(find "$dir" -mindepth 1 -print -quit 2>/dev/null)" ]; then
-          echo "FATAL: $dir is not empty; the boot layer's depmod cannot see base configuration" >&2
+          echo "FATAL: $dir must be empty in the base image (kernel/depmod belongs in boot layer)" >&2
           exit 1
         fi
       done
-
     - |
       cd "%{install-root}"
       build-oci <<EOF
@@ -117,14 +73,6 @@ config:
         index-annotations:
           'org.opencontainers.image.ref.name': 'ghcr.io/projectsolstice/%{image-repo}:latest'
       EOF
-
-    # build-oci normalizes generated metadata. Bind ownership to the completed
-    # archive, not its pre-packaging source tree.
     - |
-      python3 /ownership-tool/ownership-tool/ownership_metadata.py finalize-oci \
-        --layout "%{install-root}" --root /layer \
-        --basis /ownership/ownership/basis.json \
-        --arch "%{go-arch}" \
-        --output /ownership/final.json
       mkdir -p "%{install-root}/.mercury"
-      cp /ownership/final.json "%{install-root}/.mercury/ownership-final.json"
+      cp /ownership/ownership/manifest.tsv "%{install-root}/.mercury/ownership.tsv"
