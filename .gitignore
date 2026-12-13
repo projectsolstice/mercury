@@ -17,7 +17,6 @@
 
 # Git worktrees
 .worktrees/
-files/fakecap/fakecap-restore
 
 # Secure Boot signing key, written by CI or just secure-boot-keygen
 files/boot-keys/private/*

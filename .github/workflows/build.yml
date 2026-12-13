@@ -18,7 +18,6 @@ on:
       - "project.conf"
       - "include/**"
       - "scripts/bst_ghcr_cache.py"
-      - "scripts/ownership_metadata.py"
       - "scripts/oci_append_layer.py"
       - "scripts/*.sh"
       - "scripts/vm/**"

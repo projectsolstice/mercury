@@ -1,11 +1,5 @@
 #!/usr/bin/env python3
-"""Privileged completion helper for Mercury first-boot OOBE.
-
-Invoked by the OOBE UI/TUI (via pkexec / io.mercury.oobe.finish) once a user
-account has been created. Validates OOBE is active and at least one human user
-exists, optionally enrolls TPM2 and/or Secure Boot MOK, stamps
-/var/lib/mercury/oobe-complete, and clears /run/mercury/oobe-active.
-"""
+"""Privileged completion helper for Mercury first-boot OOBE."""
 
 from __future__ import annotations
 
@@ -23,90 +17,49 @@ DEFAULT_PASSWD = Path("/etc/passwd")
 DEFAULT_HANDOFF_FILE = Path("/etc/mercury/install-handoff.json")
 SECURE_BOOT_HELPER = Path("/usr/libexec/mercury-secure-boot")
 
-HUMAN_UID_MIN = 1000
-HUMAN_UID_MAX = 60000
-NOLOGIN_SHELLS = ("/nologin", "/false")
-
 
 class OobeFinishError(RuntimeError):
     pass
 
 
-def has_human_user(
-    homed_dir: Path = DEFAULT_HOMED_DIR,
-    passwd_path: Path = DEFAULT_PASSWD,
-) -> bool:
-    if homed_dir.is_dir():
-        for entry in homed_dir.iterdir():
-            if entry.name.endswith(".identity") and entry.is_file():
-                return True
+def has_human_user(homed_dir: Path = DEFAULT_HOMED_DIR, passwd_path: Path = DEFAULT_PASSWD) -> bool:
+    if homed_dir.is_dir() and any(e.name.endswith(".identity") and e.is_file() for e in homed_dir.iterdir()):
+        return True
     try:
         lines = passwd_path.read_text(encoding="utf-8").splitlines()
     except OSError:
         return False
     for line in lines:
         parts = line.split(":")
-        if len(parts) < 7:
-            continue
-        try:
-            uid = int(parts[2])
-        except ValueError:
-            continue
-        shell = parts[6].strip()
-        if HUMAN_UID_MIN <= uid < HUMAN_UID_MAX and not any(
-            shell.endswith(suffix) for suffix in NOLOGIN_SHELLS
-        ):
-            return True
+        if len(parts) >= 7 and parts[2].isdigit():
+            uid, shell = int(parts[2]), parts[6].strip()
+            if 1000 <= uid < 60000 and not shell.endswith(("/nologin", "/false")):
+                return True
     return False
 
 
 def read_passphrase_fd(fd: int) -> bytes:
     with os.fdopen(fd, "rb", closefd=True) as stream:
-        data = stream.read()
-    if data.endswith(b"\r\n"):
-        data = data[:-2]
-    elif data.endswith(b"\n"):
-        data = data[:-1]
+        data = stream.read().rstrip(b"\r\n")
     if not data:
         raise OobeFinishError("passphrase from --passphrase-fd must not be empty")
     return data
 
 
 def find_luks_devices(runner=subprocess.run) -> list[str]:
-    proc = runner(
-        ["lsblk", "-nrpo", "PATH,FSTYPE"],
-        check=True,
-        capture_output=True,
-        text=True,
-    )
-    devices: list[str] = []
-    for line in proc.stdout.splitlines():
-        parts = line.split()
-        if len(parts) >= 2 and parts[1] == "crypto_LUKS":
-            devices.append(parts[0])
-    return devices
+    proc = runner(["lsblk", "-nrpo", "PATH,FSTYPE"], check=True, capture_output=True, text=True)
+    return [p[0] for line in proc.stdout.splitlines() if len(p := line.split()) >= 2 and p[1] == "crypto_LUKS"]
 
 
-def _run_checked(
-    cmd: list[str],
-    *,
-    runner=subprocess.run,
-    env: dict[str, str] | None = None,
-) -> None:
-    kwargs: dict[str, object] = {
-        "check": True,
-        "capture_output": True,
-        "text": True,
-    }
+def _run_checked(cmd: list[str], *, runner=subprocess.run, env: dict[str, str] | None = None) -> None:
+    kwargs: dict[str, object] = {"check": True, "capture_output": True, "text": True}
     if env is not None:
         kwargs["env"] = env
     try:
         runner(cmd, **kwargs)
     except subprocess.CalledProcessError as exc:
         detail = (exc.stderr or exc.stdout or "").strip()
-        if detail:
-            raise OobeFinishError(f"{cmd[0]} failed: {detail}") from exc
-        raise OobeFinishError(f"{cmd[0]} failed with exit status {exc.returncode}") from exc
+        raise OobeFinishError(f"{cmd[0]} failed: {detail}" if detail else f"{cmd[0]} exited {exc.returncode}") from exc
 
 
 def enroll_tpm2(
@@ -120,31 +73,15 @@ def enroll_tpm2(
     luks_devs = find_luks_devices(runner=runner)
     if not luks_devs:
         raise OobeFinishError("no LUKS2 devices found for TPM2 enrollment")
-
     env = os.environ.copy()
     if passphrase is not None:
         env["PASSWORD"] = passphrase.decode("utf-8")
-
-    enrolled: list[str] = []
     for dev in luks_devs:
-        _run_checked(
-            [
-                "systemd-cryptenroll",
-                "--tpm2-device=auto",
-                f"--tpm2-pcrs={pcrs}",
-                dev,
-            ],
-            runner=runner,
-            env=env,
-        )
-        enrolled.append(dev)
-    return enrolled
+        _run_checked(["systemd-cryptenroll", "--tpm2-device=auto", f"--tpm2-pcrs={pcrs}", dev], runner=runner, env=env)
+    return luks_devs
 
 
-def enroll_secure_boot(
-    helper: Path = SECURE_BOOT_HELPER,
-    runner=subprocess.run,
-) -> bool:
+def enroll_secure_boot(helper: Path = SECURE_BOOT_HELPER, runner=subprocess.run) -> bool:
     if not helper.is_file():
         raise OobeFinishError(f"Secure Boot helper not found at {helper}")
     _run_checked([str(helper), "enroll", "--yes"], runner=runner)
@@ -182,37 +119,19 @@ def finish_oobe(
 ) -> dict[str, object]:
     if require_root and os.geteuid() != 0:
         raise OobeFinishError("mercury-oobe-finish must be run as root")
-
     oobe_active = run_dir / "oobe-active"
     if not oobe_active.is_file():
         raise OobeFinishError("OOBE is not active on this boot")
-
     if not has_human_user(homed_dir=homed_dir, passwd_path=passwd_path):
-        raise OobeFinishError(
-            "refusing to complete OOBE before at least one user account exists"
-        )
+        raise OobeFinishError("refusing to complete OOBE before at least one user account exists")
 
-    tpm_devices: list[str] = []
-    if enroll_tpm:
-        tpm_devices = enroll_tpm2(
-            passphrase=passphrase,
-            pcrs=tpm_pcrs,
-            runner=runner,
-            tpm_path=tpm_path,
-        )
-
-    sb_enrolled = False
-    if enroll_sb:
-        sb_enrolled = enroll_secure_boot(helper=sb_helper, runner=runner)
+    tpm_devices = enroll_tpm2(passphrase=passphrase, pcrs=tpm_pcrs, runner=runner, tpm_path=tpm_path) if enroll_tpm else []
+    sb_enrolled = enroll_secure_boot(helper=sb_helper, runner=runner) if enroll_sb else False
 
     complete_marker = state_dir / "oobe-complete"
     _atomic_write_marker(complete_marker)
-    for stale in (oobe_active, handoff_file):
-        try:
-            stale.unlink()
-        except FileNotFoundError:
-            pass
-
+    oobe_active.unlink(missing_ok=True)
+    handoff_file.unlink(missing_ok=True)
     return {
         "status": "complete",
         "marker": str(complete_marker),
@@ -222,7 +141,7 @@ def finish_oobe(
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Finalize Mercury first-boot OOBE")
+    parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--enroll-tpm2", action="store_true")
     parser.add_argument("--tpm2-pcrs", default="7")
     parser.add_argument("--passphrase-fd", type=int, default=None)
@@ -233,22 +152,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--homed-dir", type=Path, default=DEFAULT_HOMED_DIR)
     parser.add_argument("--passwd", type=Path, default=DEFAULT_PASSWD)
     args = parser.parse_args(argv)
-
     try:
-        passphrase = (
-            read_passphrase_fd(args.passphrase_fd)
-            if args.passphrase_fd is not None
-            else None
-        )
+        passphrase = read_passphrase_fd(args.passphrase_fd) if args.passphrase_fd is not None else None
         result = finish_oobe(
-            state_dir=args.state_dir,
-            run_dir=args.run_dir,
-            homed_dir=args.homed_dir,
-            passwd_path=args.passwd,
-            enroll_tpm=args.enroll_tpm2,
-            tpm_pcrs=args.tpm2_pcrs,
-            passphrase=passphrase,
-            enroll_sb=args.enroll_secure_boot,
+            state_dir=args.state_dir, run_dir=args.run_dir, homed_dir=args.homed_dir, passwd_path=args.passwd,
+            enroll_tpm=args.enroll_tpm2, tpm_pcrs=args.tpm2_pcrs, passphrase=passphrase, enroll_sb=args.enroll_secure_boot,
         )
     except (OobeFinishError, subprocess.CalledProcessError, OSError) as exc:
         if args.as_json:
@@ -256,11 +164,7 @@ def main(argv: list[str] | None = None) -> int:
         else:
             print(f"error: {exc}", file=sys.stderr)
         return 1
-
-    if args.as_json:
-        print(json.dumps(result), flush=True)
-    else:
-        print("Mercury first-boot setup complete.")
+    print(json.dumps(result) if args.as_json else "Mercury first-boot setup complete.", flush=True)
     return 0
 
 

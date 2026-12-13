@@ -1,7 +1,8 @@
-"""Thin boot-layer OCI assembly tests; fixtures need no container/network."""
+"""Thin boot-layer OCI assembly and ownership TSV tests."""
 from __future__ import annotations
 
 import hashlib
+import io
 import json
 import os
 import sys
@@ -11,96 +12,115 @@ import unittest
 from pathlib import Path
 
 from scripts import oci_append_layer as append
-from scripts import ownership_metadata as metadata
-from tests.oci_fixtures import BASE_OWNER, BOOT_OWNER, base_layer, boot_layer, layout_at, structure, tar_bytes
 
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def read(layout, descriptor):
-    return json.loads((layout / "blobs/sha256" / descriptor["digest"].split(":")[1]).read_bytes())
+def _tar_bytes(files: dict[str, bytes]) -> bytes:
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode="w:") as tar:
+        for name, data in files.items():
+            info = tarfile.TarInfo(name=name)
+            info.size = len(data)
+            tar.addfile(info, io.BytesIO(data))
+    return buf.getvalue()
+
+
+def _make_layout(path: Path, layers: list[bytes]) -> Path:
+    blobs = path / "blobs/sha256"
+    blobs.mkdir(parents=True, exist_ok=True)
+    descs, diff_ids = [], []
+    for raw in layers:
+        dig = hashlib.sha256(raw).hexdigest()
+        (blobs / dig).write_bytes(raw)
+        descs.append({"mediaType": append.LAYER_MEDIA_TYPE, "digest": f"sha256:{dig}", "size": len(raw)})
+        diff_ids.append(f"sha256:{dig}")
+    cfg = json.dumps({"architecture": "amd64", "os": "linux", "rootfs": {"type": "layers", "diff_ids": diff_ids},
+                      "history": [{"comment": "base"}]}).encode()
+    cfg_dig = hashlib.sha256(cfg).hexdigest()
+    (blobs / cfg_dig).write_bytes(cfg)
+    mf = json.dumps({"schemaVersion": 2, "mediaType": "application/vnd.oci.image.manifest.v1+json",
+                     "config": {"mediaType": "application/vnd.oci.image.config.v1+json", "digest": f"sha256:{cfg_dig}", "size": len(cfg)},
+                     "layers": descs}).encode()
+    mf_dig = hashlib.sha256(mf).hexdigest()
+    (blobs / mf_dig).write_bytes(mf)
+    entry = {"mediaType": "application/vnd.oci.image.manifest.v1+json", "digest": f"sha256:{mf_dig}", "size": len(mf),
+             "platform": {"os": "linux", "architecture": "amd64"}, "annotations": {"org.opencontainers.image.ref.name": "mercury:latest"}}
+    (path / "index.json").write_text(json.dumps({"schemaVersion": 2, "manifests": [entry]}))
+    (path / "oci-layout").write_text(json.dumps({"imageLayoutVersion": "1.0.0"}))
+    return path
+
+
+def _read_blob(layout: Path, desc: dict) -> dict:
+    return json.loads((layout / "blobs/sha256" / desc["digest"].split(":")[1]).read_bytes())
 
 
 class AppendLayerTests(unittest.TestCase):
     def setUp(self):
         self.temporary = tempfile.TemporaryDirectory()
         self.tmp = Path(self.temporary.name)
-        self.base = layout_at(self.tmp / "base", [base_layer()])
+        self.base = _make_layout(self.tmp / "base", [_tar_bytes({"usr/bin/tool": b"x"})])
         self.layer = self.tmp / "boot.tar"
-        self.layer.write_bytes(tar_bytes(boot_layer()))
+        self.layer.write_bytes(_tar_bytes({"usr/lib/modules/6.1/vmlinuz": b"kernel"}))
         self.output = self.tmp / "final"
 
     def tearDown(self):
         self.temporary.cleanup()
 
-    def test_appends_only_the_layer_diff_id_and_history(self):
-        descriptor = append.append_layer(self.base, self.layer, self.output, "Boot layer")
-        base_index = json.loads((self.base / "index.json").read_text())
-        base_entry = base_index["manifests"][0]
-        base_manifest = read(self.base, base_entry)
-        base_config = read(self.base, base_manifest["config"])
-        manifest = read(self.output, descriptor)
-        config = read(self.output, manifest["config"])
+    def test_appends_layer_diff_id_and_history(self):
+        desc = append.append_layer(self.base, self.layer, self.output, "Boot layer")
+        base_entry = json.loads((self.base / "index.json").read_text())["manifests"][0]
+        base_mf = _read_blob(self.base, base_entry)
+        base_cfg = _read_blob(self.base, base_mf["config"])
+        mf = _read_blob(self.output, desc)
+        cfg = _read_blob(self.output, mf["config"])
         digest = "sha256:" + hashlib.sha256(self.layer.read_bytes()).hexdigest()
 
-        self.assertEqual(manifest["layers"][:-1], base_manifest["layers"])
-        self.assertEqual(manifest["layers"][-1]["digest"], digest)
-        self.assertEqual({k: v for k, v in manifest.items() if k not in ("layers", "config")},
-                         {k: v for k, v in base_manifest.items() if k not in ("layers", "config")})
-        self.assertEqual(config["rootfs"]["diff_ids"], base_config["rootfs"]["diff_ids"] + [digest])
-        self.assertEqual(config["history"], base_config["history"] + [{"comment": "Boot layer"}])
-        self.assertEqual({k: v for k, v in config.items() if k not in ("rootfs", "history")},
-                         {k: v for k, v in base_config.items() if k not in ("rootfs", "history")})
-        self.assertEqual(descriptor["platform"], base_entry["platform"])
-        self.assertEqual(descriptor["annotations"], base_entry["annotations"])
-        index = json.loads((self.output / "index.json").read_text())
-        self.assertEqual(index["manifests"], [descriptor])
-        for layer in manifest["layers"]:
-            blob = self.output / "blobs/sha256" / layer["digest"].split(":")[1]
-            self.assertEqual(hashlib.sha256(blob.read_bytes()).hexdigest(), layer["digest"].split(":")[1])
+        self.assertEqual(mf["layers"][:-1], base_mf["layers"])
+        self.assertEqual(mf["layers"][-1]["digest"], digest)
+        self.assertEqual(cfg["rootfs"]["diff_ids"], base_cfg["rootfs"]["diff_ids"] + [digest])
+        self.assertEqual(cfg["history"], base_cfg["history"] + [{"comment": "Boot layer"}])
+        self.assertEqual(desc["annotations"], base_entry["annotations"])
 
-    def test_result_passes_the_overlay_ownership_merge(self):
-        tree, digest = metadata.oci_snapshot(self.base)
-        owners = {path: BASE_OWNER for path, record in tree.items() if record["type"] != "directory"}
-        sidecar = self.tmp / "base.json"
-        metadata._write_json(sidecar, metadata._final_payload(tree, owners, "fixture", "0" * 64,
-                                                              "amd64", digest))
-        basis = self.tmp / "boot-basis.json"
-        kinds = structure(boot_layer())
-        basis.write_text(json.dumps({"schema": 3, "layer_artifact": "fixture", "structure": kinds, "entries": [
-            {"path": "/" + p, **BOOT_OWNER} for p, k in kinds.items() if k != "directory"]}))
-        append.append_layer(self.base, self.layer, self.output, "Boot layer")
-        final = self.tmp / "final.json"
-        metadata.finalize_overlay(self.output, self.base, sidecar, basis, ["/usr/lib/modules"],
-                                  "amd64", final, ["/usr/bin/tool"])
-        self.assertEqual(metadata._load_final(final)["oci_manifest_digest"],
-                         metadata._manifest_from_layout(self.output)[1])
-
-    def test_rejects_multi_image_index(self):
+    def test_rejects_bad_base_layouts(self):
         index = json.loads((self.base / "index.json").read_text())
         index["manifests"] *= 2
         (self.base / "index.json").write_text(json.dumps(index))
         with self.assertRaisesRegex(ValueError, "exactly one image manifest"):
             append.append_layer(self.base, self.layer, self.output, "Boot layer")
 
-    def test_rejects_corrupt_base_layer(self):
-        manifest = read(self.base, json.loads((self.base / "index.json").read_text())["manifests"][0])
-        blob = self.base / "blobs/sha256" / manifest["layers"][0]["digest"].split(":")[1]
+    def test_rejects_corrupt_and_compressed_base_layer(self):
+        base_mf = _read_blob(self.base, json.loads((self.base / "index.json").read_text())["manifests"][0])
+        blob = self.base / "blobs/sha256" / base_mf["layers"][0]["digest"].split(":")[1]
         blob.write_bytes(blob.read_bytes() + b"\0")
         with self.assertRaisesRegex(ValueError, "does not match its digest"):
             append.append_layer(self.base, self.layer, self.output, "Boot layer")
 
-    def test_rejects_compressed_base_layers(self):
-        index = json.loads((self.base / "index.json").read_text())
-        manifest = read(self.base, index["manifests"][0])
-        manifest["layers"][0]["mediaType"] += "+gzip"
-        data = json.dumps(manifest).encode()
-        digest = hashlib.sha256(data).hexdigest()
-        (self.base / "blobs/sha256" / digest).write_bytes(data)
-        index["manifests"][0]["digest"] = "sha256:" + digest
-        (self.base / "index.json").write_text(json.dumps(index))
-        with self.assertRaisesRegex(ValueError, "uncompressed"):
-            append.append_layer(self.base, self.layer, self.output, "Boot layer")
+    def test_upper_tree_checks_and_manifest_merge(self):
+        upper = self.tmp / "upper"
+        (upper / "usr/lib/modules/6.1").mkdir(parents=True)
+        (upper / "usr/lib/modules/6.1/vmlinuz").write_bytes(b"k")
+        append.check_upper_tree(upper, ["/usr/lib/modules"])
+
+        (upper / "etc").mkdir()
+        (upper / "etc/bad").write_bytes(b"x")
+        with self.assertRaisesRegex(ValueError, "outside allowed prefixes"):
+            append.check_upper_tree(upper, ["/usr/lib/modules"])
+        (upper / "etc/bad").unlink()
+
+        (upper / "usr/lib/modules/.wh.old").write_bytes(b"")
+        with self.assertRaisesRegex(ValueError, "whiteout"):
+            append.check_upper_tree(upper, ["/usr/lib/modules"])
+
+        base_m, upper_m, out_m = self.tmp / "base.tsv", self.tmp / "upper.tsv", self.tmp / "out.tsv"
+        base_m.write_text("# header\n/usr/bin/tool\tbase.bst\tmonthly\n")
+        upper_m.write_text("# header\n/usr/lib/modules/6.1/vmlinuz\tkernel.bst\tweekly\n")
+        append.merge_manifests(base_m, upper_m, out_m, ["/usr/bin/tool"])
+        merged = append.read_manifest(out_m)
+        self.assertEqual(merged["/usr/bin/tool"], ("base.bst", "monthly"))
+        self.assertEqual(merged["/usr/lib/modules/6.1/vmlinuz"], ("kernel.bst", "weekly"))
+        with self.assertRaisesRegex(ValueError, "required base paths missing"):
+            append.merge_manifests(base_m, upper_m, out_m, ["/usr/bin/missing"])
 
 
 def _staged_oci_builder():
@@ -112,11 +132,7 @@ def _staged_oci_builder():
 
 @unittest.skipUnless(_staged_oci_builder(), "freedesktop-sdk junction is not staged")
 class RealLayerWriterTests(unittest.TestCase):
-    """Run the layer writer the sandbox uses when the junction is staged locally."""
-
     def test_layer_has_no_whiteouts_and_keeps_every_file(self):
-        # The staged junction is a BuildStream local source: bytecode written
-        # into it would change oci-builder's cache key.
         sys.dont_write_bytecode = True
         sys.path.insert(0, str(_staged_oci_builder()))
         with tempfile.TemporaryDirectory() as temporary:

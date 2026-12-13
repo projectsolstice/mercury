@@ -20,7 +20,7 @@ Use when changing OCI layers (`elements/oci/`), post-install integration, the Se
   - Everything gated by `secure_boot_signing` (kernel, modules, initramfs, `depmod`, shim, signed EFI binaries, `lockdown=integrity` karg) lives in the boot layer.
   - `oci/mercury-base.bst` must have the **exact same cache key** with and without `-o secure_boot_signing true`.
   - Base elements fail on any file under `/usr/lib/modules`, `/usr/lib/depmod.d`, or `/etc/depmod.d`.
-  - `oci_append_layer.py` + `ownership_metadata.py finalize-overlay` reject whiteouts, paths outside `--allow-prefix`, and mutations to base paths. Nothing needing sysusers, `ldconfig`, schemas, or presets may live in the boot layer.
+  - `oci_append_layer.py` rejects whiteouts, paths outside `--allow-prefix`, and mutations to base paths, and merges base + boot ownership TSVs into `.mercury/ownership.tsv`. Nothing needing sysusers, `ldconfig`, schemas, or presets may live in the boot layer.
 
 ## Verification ladder
 

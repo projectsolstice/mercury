@@ -1,7 +1,4 @@
-# Chunkah ownership for the exact boot layer artifact. The thin final
-# OCI element merges it with the base sidecar (ownership_metadata.py
-# finalize-overlay); depmod output has no component and falls back to the
-# integration owner.
+# Chunkah ownership TSV for the boot layer artifact.
 kind: chunkah-ownership
 
 build-depends:
