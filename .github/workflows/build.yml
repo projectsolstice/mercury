@@ -208,15 +208,7 @@ jobs:
           CACHE_PROXY_STORE: ${{ runner.temp }}/cache-proxy
         run: just cache-proxy start
 
-      - name: Generate BST config (read-only)
-        if: env.SIGN == 'true'
-        uses: ./.github/actions/generate-bst-ci-config
-        with:
-          cache-push: 'false'
-
-      # OWNER TODO: create repo secret MERCURY_SECURE_BOOT_KEY containing the
-      # PEM private key from `just secure-boot-keygen`. Without it the
-      # main-branch publish fails closed here.
+      # Reuse the image build's read-only buildstream-ci.conf.
       - name: Write Secure Boot key
         if: env.SIGN == 'true'
         env:
@@ -229,13 +221,8 @@ jobs:
           umask 077
           printf '%s\n' "$MERCURY_SECURE_BOOT_KEY" > files/boot-keys/private/secure-boot.key
 
-      - name: Sign Secure Boot chain
-        if: env.SIGN == 'true'
-        env:
-          BST_FLAGS: --no-interactive --config /src/buildstream-ci.conf
-          BUILD_SECURE_BOOT_SIGNING: 'true'
-        run: just bst build boot/secure-boot.bst kernel/signed-modules.bst
-
+      # The signed boot stack already depends on the EFI chain and signed
+      # modules. Let BuildStream schedule both in the final image graph.
       - name: Build signed image
         if: env.SIGN == 'true'
         env:
@@ -299,6 +286,8 @@ jobs:
           BST_FLAGS: --no-interactive
           BUILD_IMAGE_NAME: ${{ env.IMAGE_NAME }}
           BUILD_SECURE_BOOT_SIGNING: ${{ env.SIGN }}
+          # Chunkah replaces all layers immediately after export.
+          BUILD_EXPORT_SQUASH: '0'
           OCI_IMAGE_REVISION: ${{ github.sha }}
         run: just export
 
@@ -306,17 +295,16 @@ jobs:
         if: always() && env.SIGN == 'true'
         run: rm -f files/boot-keys/private/secure-boot.key
 
-      - name: Clear BuildStream cache
-        run: |
-          just cache-proxy stop
-          sudo rm -rf "${HOME}/.cache/buildstream" &
-          sudo rm -rf "${RUNNER_TEMP}/cache-proxy" &
-          wait
-
+      # Reclaim the CAS while Chunkah works on the independent Podman image.
+      # Finish cleanup before the install test allocates both 30 GiB disks.
       - name: Chunkify and lint image
         run: |
+          just cache-proxy stop
+          sudo rm -rf "${HOME}/.cache/buildstream" "${RUNNER_TEMP}/cache-proxy" &
+          cleanup=$!
           just chunkify "localhost/${IMAGE_NAME}:latest"
           BUILD_IMAGE_NAME="${IMAGE_NAME}" just lint
+          wait "$cleanup"
 
       - name: Wait for VM tooling
         run: |
@@ -341,23 +329,27 @@ jobs:
           BOOT_TEST_LOG_DIR: logs/boot-test
         run: just boot-test
 
-      - name: Verify Secure Boot trust and rejection (main)
+      # Both tests read the same image and use independent disks and firmware.
+      # Collect both exit codes before allowing any publication.
+      - name: Verify Secure Boot and test installation (main)
         if: env.SIGN == 'true'
-        timeout-minutes: 5
-        run: |
-          python3 -m venv "${RUNNER_TEMP}/firmware"
-          source "${RUNNER_TEMP}/firmware/bin/activate"
-          python -m pip install virt-firmware==26.12
-          ROOTFUL=1 bash scripts/secure_boot_test.sh "localhost/${IMAGE_NAME}:latest"
-
-      - name: Install-test image (main)
-        if: env.SIGN == 'true'
+        timeout-minutes: 40
         env:
           INSTALL_TEST_TIMEOUT: "600"
         run: |
-          just install-test
+          (
+            set -e
+            python3 -m venv "${RUNNER_TEMP}/firmware"
+            source "${RUNNER_TEMP}/firmware/bin/activate"
+            python -m pip install virt-firmware==26.12
+            ROOTFUL=1 timeout 5m bash scripts/secure_boot_test.sh "localhost/${IMAGE_NAME}:latest"
+          ) &
+          probe=$!
+          status=0
+          just install-test || status=$?
+          wait "$probe" || status=$?
           rm -f install-test.raw
-        timeout-minutes: 40
+          exit "$status"
 
       - name: Upload boot-test logs
         if: failure()

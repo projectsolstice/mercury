@@ -22,6 +22,12 @@ Workflow YAML under `.github/workflows/` is the source of truth.
 - **Mercury-only, artifacts-only**: skips artifacts already served by `gbm.gnome.org` or `cache.freedesktop-sdk.io`, and refuses source pushes (so local checkout files / Secure Boot keys never leave the runner).
 - **Parallel slices**: `kernel`, `desktop`, and `userland` push unsigned artifacts in parallel before `image` assembles `oci/mercury.bst`.
 
+## Final image job
+
+The image job uses a read-only cache. On signed builds, BuildStream resolves the EFI chain and signed modules as part of the final image graph after the unsigned base is ready. The key stays local through checkout.
+
+CI sets `BUILD_EXPORT_SQUASH=0` because Chunkah reads the merged filesystem and rewrites every layer. Cache cleanup overlaps rechunking and must finish before VM testing. On main, the Secure Boot probe and install test run concurrently against the same image with separate disks and firmware. Both must pass before publishing.
+
 ## Secrets & Variables
 
 | Name | Where | Purpose |

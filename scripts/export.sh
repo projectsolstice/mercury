@@ -11,7 +11,7 @@ MANIFEST=.build-out/.mercury/ownership.tsv
 mkdir -p .build-ownership
 cp --no-dereference "$MANIFEST" .build-ownership/pending.tsv
 
-echo "==> Loading and squashing OCI image..."
+echo "==> Loading OCI image..."
 IMAGE_ID=$($SUDO_CMD podman pull -q oci:.build-out)
 IMAGE_ID=${IMAGE_ID#sha256:}
 rm -rf .build-out
@@ -21,9 +21,14 @@ labels=(--label "org.opencontainers.image.version=${OCI_IMAGE_VERSION:-$DATE_TAG
 [[ -n $OCI_IMAGE_CREATED ]] && labels+=(--label "org.opencontainers.image.created=$OCI_IMAGE_CREATED")
 [[ -n $OCI_IMAGE_REVISION ]] && labels+=(--label "org.opencontainers.image.revision=$OCI_IMAGE_REVISION")
 
-# Squash, stamp VERSION_ID/IMAGE_VERSION, and preserve /usr/lib mtimes for Chunkah layer reuse.
+# Local exports stay squashed. CI immediately rechunks the merged rootfs.
+squash=()
+if [[ ${BUILD_EXPORT_SQUASH:-1} == 1 ]]; then
+    squash=(--squash-all)
+fi
+# Stamp VERSION_ID/IMAGE_VERSION and preserve /usr/lib mtimes for Chunkah layer reuse.
 $SUDO_CMD podman build --pull=never --security-opt label=type:unconfined_t \
-    --squash-all "${labels[@]}" --iidfile .build-ownership/final-image-id \
+    "${squash[@]}" "${labels[@]}" --iidfile .build-ownership/final-image-id \
     -t "$image" -f - . <<EOF
 FROM $IMAGE_ID
 RUN OS_RELEASE_MTIME="\$(stat -c %y /usr/lib/os-release)" \\
