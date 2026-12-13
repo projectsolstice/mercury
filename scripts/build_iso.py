@@ -179,8 +179,11 @@ def select_efi_bootloaders(root):
     }
     if all(path.is_file() for path in signed_chain.values()):
         return signed_chain
+    if any(path.exists() for path in signed_chain.values()) or shim_dir.exists():
+        missing = [str(path) for path in signed_chain.values() if not path.is_file()]
+        raise ValueError(f"Incomplete signed EFI chain: {', '.join(missing)}")
     if not systemd_boot.is_file():
-        raise ValueError(f"No complete signed EFI chain and unsigned loader is missing: {systemd_boot}")
+        raise ValueError(f"Unsigned loader is missing: {systemd_boot}")
     return {"EFI/BOOT/BOOTX64.EFI": systemd_boot}
 
 

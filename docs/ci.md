@@ -98,7 +98,23 @@ another's work; a slice with nothing to rebuild only pulls. The `image` job
 then assembles, exports, chunkifies, lints, and boot-tests `oci/mercury.bst`
 on one runner (avoiding intermediate OCI pack transfers and duplicate PR
 builds). On `main`, `image` switches the cache proxy to read-only before
-staging the Secure Boot key, runs `install-test`, signs, and publishes.
+staging the Secure Boot key. After export and key removal, the rechunked
+image must pass the Secure Boot probe and `install-test` before publication.
+
+Run `bash scripts/secure_boot_test.sh IMAGE` against a signed local Podman
+image. Set `ROOTFUL=1` for the rootful store. The probe needs KVM, QEMU,
+Secure Boot OVMF, virt-fw-vars, mtools, dosfstools, cpio and static BusyBox.
+Override `OVMF_CODE` and `OVMF_VARS` with absolute paths to a matching secure
+firmware and blank variable template outside Ubuntu.
+
+The probe uses disposable firmware variables and an isolated FAT image.
+It checks the Microsoft-trusted shim, Mercury-signed systemd-boot and kernel,
+and integrity lockdown in a minimal test initramfs. Without the Mercury MOK,
+shim must report a security violation. With the MOK restored and a byte
+changed in the signed kernel, systemd-boot must reject the kernel. A timeout
+alone never counts as a pass.
+The separate install test covers the production initramfs and installed OS.
+Neither test drives interactive MokManager enrollment on physical firmware.
 
 Slices run on `main`, `workflow_dispatch`, and same-repo `build`-labeled PRs
 (fork PRs are blocked). Because BuildStream artifacts are content-addressed by

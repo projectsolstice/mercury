@@ -20,6 +20,7 @@ DEFAULT_STATE_DIR = Path("/var/lib/mercury")
 DEFAULT_RUN_DIR = Path("/run/mercury")
 DEFAULT_HOMED_DIR = Path("/var/lib/systemd/home")
 DEFAULT_PASSWD = Path("/etc/passwd")
+DEFAULT_HANDOFF_FILE = Path("/etc/mercury/install-handoff.json")
 SECURE_BOOT_HELPER = Path("/usr/libexec/mercury-secure-boot")
 
 HUMAN_UID_MIN = 1000
@@ -177,6 +178,7 @@ def finish_oobe(
     runner=subprocess.run,
     tpm_path: Path = Path("/dev/tpmrm0"),
     sb_helper: Path = SECURE_BOOT_HELPER,
+    handoff_file: Path = DEFAULT_HANDOFF_FILE,
 ) -> dict[str, object]:
     if require_root and os.geteuid() != 0:
         raise OobeFinishError("mercury-oobe-finish must be run as root")
@@ -205,10 +207,11 @@ def finish_oobe(
 
     complete_marker = state_dir / "oobe-complete"
     _atomic_write_marker(complete_marker)
-    try:
-        oobe_active.unlink()
-    except FileNotFoundError:
-        pass
+    for stale in (oobe_active, handoff_file):
+        try:
+            stale.unlink()
+        except FileNotFoundError:
+            pass
 
     return {
         "status": "complete",

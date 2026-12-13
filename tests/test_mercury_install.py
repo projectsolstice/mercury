@@ -12,7 +12,7 @@ import stat
 import subprocess
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 SCRIPT = (Path(__file__).resolve().parents[1]
           / "files/system/shared/usr/libexec/mercury/mercury-install")
@@ -48,6 +48,8 @@ class DiskTests(unittest.TestCase):
             device("fd0", "disk"),
             device("sdb", ro="1"),
             device("sdc", size=0),
+            device("sdd", size=GIB),
+            device("sde", children=[device("sde1", "part", mountpoints=["/media/photos"])]),
             device("nvme0n1", model=" NVMe ", serial=" A1 ", tran="nvme",
                    children=[device("nvme0n1p1", "part", size=GIB,
                                     fstype="vfat", label="MERCURY_ESP")]),
@@ -69,6 +71,7 @@ class DiskTests(unittest.TestCase):
 
         output = io.StringIO()
         with (patch.object(installer.subprocess, "run", side_effect=run) as commands,
+              patch.object(installer, "disk_sequence", return_value=42),
               patch.object(Path, "read_text", autospec=True, return_value="/iso/mercury.iso\n") as backing,
               redirect_stdout(output)):
             self.assertEqual(installer.main(["list-disks", "--json"]), 0)
@@ -82,7 +85,7 @@ class DiskTests(unittest.TestCase):
         disks = json.loads(output.getvalue())["disks"]
         self.assertEqual([disk["path"] for disk in disks], ["/dev/nvme0n1", "/dev/vdc", "/dev/sda"])
         self.assertEqual(disks[0], {
-            "path": "/dev/nvme0n1", "name": "nvme0n1", "model": "NVMe", "serial": "A1",
+            "path": "/dev/nvme0n1", "name": "nvme0n1", "diskseq": 42, "model": "NVMe", "serial": "A1",
             "size_bytes": 32 * GIB, "removable": False, "transport": "nvme", "rotational": False,
             "partitions": [{"path": "/dev/nvme0n1p1", "size_bytes": GIB,
                             "fstype": "vfat", "label": "MERCURY_ESP"}],
@@ -119,6 +122,18 @@ class DiskTests(unittest.TestCase):
             with self.subTest(disk=disk):
                 self.assertEqual(installer.partition_path(f"/dev/{disk}", 1), f"/dev/{first}")
                 self.assertEqual(installer.partition_path(f"/dev/{disk}", 2), f"/dev/{second}")
+
+    def test_copy_activity_reports_changed_space_and_survives_unavailable_stats(self):
+        stop = Mock()
+        stop.wait.side_effect = [False, False, False, False, True]
+        stats = Mock(f_blocks=1000, f_bfree=500, f_frsize=1024**2)
+        more = Mock(f_blocks=1000, f_bfree=200, f_frsize=1024**2)
+        updates = []
+        with patch.object(os, "statvfs", side_effect=[stats, stats, OSError(), more]):
+            installer.report_copy_activity("/target", lambda *event, **_: updates.append(event), stop)
+        self.assertEqual([msg for _, _, msg in updates], [
+            "Writing the system · 500 MiB on disk", "Writing the system · 800 MiB on disk",
+        ])
 
     def test_partition_script(self):
         self.assertEqual(installer.partition_script(768), (
@@ -330,16 +345,83 @@ class InstallTests(unittest.TestCase):
         self.assertEqual(commands[-(len(cleanup) + 2):], [
             ("umount", "-R", str(self.deploy)), ("sync",), *cleanup,
         ])
+        expected_handoff = json.dumps({
+            "encrypted": encrypted,
+            "hostname": "mercury-lab",
+            "installed_from_live": True,
+            "wifi_profiles_copied": 1,
+        }, sort_keys=True).encode("utf-8") + b"\n"
         self.assertEqual(self.settings, {
             "etc/NetworkManager/system-connections/wifi.nmconnection": (self.wifi, 0o600),
             "etc/hostname": (b"mercury-lab\n", 0o644),
+            "etc/mercury/install-handoff.json": (expected_handoff, 0o644),
         })
 
     def test_unencrypted_install(self):
         self.assert_install(False)
 
+    def test_replaced_disk_aborts_before_first_write_under_lock(self):
+        with patch.object(installer, "disk_sequence", side_effect=[12, 13]):
+            status, events = self.run_install("--expect-diskseq", "12")
+        self.assertEqual(status, 1)
+        self.assertIn("drive changed", events[-1]["message"])
+        self.assertNotIn("wipefs", [args[0] for args, _ in self.calls])
+
     def test_encrypted_install(self):
         self.assert_install(True)
+
+    def test_encrypted_install_with_recovery_key(self):
+        status, events = self.run_install(
+            "--encrypt", "--recovery-key",
+            "--passphrase-fd", str(passphrase_pipe(b"test pass\r\n")),
+        )
+        self.assertEqual(status, 0)
+        key = events[-1].get("recovery_key")
+        self.assertIsInstance(key, str)
+        groups = key.split("-")
+        self.assertEqual(len(groups), 8)
+        self.assertTrue(all(len(g) == 4 for g in groups))
+        crypt_calls = [args for args, _ in self.calls if args[0] == "cryptsetup"]
+        self.assertTrue(any(args[:4] == ("cryptsetup", "luksAddKey", "--batch-mode", "--key-file") for args in crypt_calls))
+
+    def test_recovery_key_requires_encrypt(self):
+        status, events = self.run_install("--recovery-key")
+        self.assertEqual(status, 1)
+        self.assertIn("--recovery-key requires --encrypt", events[-1]["message"])
+
+    def test_copy_progress_advances_percentage_from_oci_size(self):
+        blobs = self.source / "blobs" / "sha256"
+        blobs.mkdir(parents=True)
+        (blobs / "layer1").write_bytes(b"x" * (100 * 1024))
+        expected = installer.oci_source_bytes(f"oci:{self.source}:latest")
+        self.assertEqual(expected, 100 * 1024)
+
+        updates = []
+        calls = iter([
+            type("S", (), {"f_blocks": 1000, "f_bfree": 950, "f_frsize": 1024})(),
+            type("S", (), {"f_blocks": 1000, "f_bfree": 900, "f_frsize": 1024})(),
+        ])
+
+        class FakeEvent:
+            def __init__(self):
+                self.count = 0
+
+            def wait(self, _timeout):
+                self.count += 1
+                return self.count > 2
+
+        with patch.object(installer.os, "statvfs", side_effect=lambda _: next(calls)):
+            installer.report_copy_activity(
+                self.workspace,
+                lambda name, pct, msg, **extra: updates.append((name, pct, msg, extra)),
+                FakeEvent(),
+                expected_bytes=expected,
+            )
+        self.assertEqual(len(updates), 2)
+        self.assertGreater(updates[0][1], 52)
+        self.assertGreater(updates[1][1], updates[0][1])
+        self.assertLessEqual(updates[1][1], 85)
+        self.assertEqual(updates[0][3]["written_bytes"], 50 * 1024)
 
     def test_loop_and_wifi_opt_out(self):
         self.loop = True
@@ -352,7 +434,16 @@ class InstallTests(unittest.TestCase):
         self.assertFalse(partprobe["check"])
         bootc_cmd = next(args for args, kwargs in self.calls if args[:3] == ("bootc", "install", "to-filesystem"))
         self.assertIn("--generic-image", bootc_cmd)
-        self.assertEqual(self.settings, {"etc/hostname": (b"mercury-lab\n", 0o644)})
+        expected_handoff = json.dumps({
+            "encrypted": False,
+            "hostname": "mercury-lab",
+            "installed_from_live": True,
+            "wifi_profiles_copied": 0,
+        }, sort_keys=True).encode("utf-8") + b"\n"
+        self.assertEqual(self.settings, {
+            "etc/hostname": (b"mercury-lab\n", 0o644),
+            "etc/mercury/install-handoff.json": (expected_handoff, 0o644),
+        })
 
     def test_cleanup_when_bootc_install_fails(self):
         self.failure = (("bootc", "install", "to-filesystem"),

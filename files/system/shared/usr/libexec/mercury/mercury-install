@@ -9,11 +9,13 @@ import json
 import os
 from pathlib import Path
 import re
+import secrets
 import shutil
 import stat
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from uuid import uuid4
 
@@ -25,6 +27,9 @@ DEFAULT_SOURCE = "oci:/run/initramfs/live/mercury-oci"
 DEFAULT_TARGET = "ghcr.io/projectsolstice/mercury:latest"
 ESP_GUID = "C12A7328-F81F-11D2-BA4B-00A0C93EC93B"
 ROOT_GUID = "4F68BCE3-E8CD-4DB1-96E7-FBCAF984B709"
+DEFAULT_ESP_MIB = 2048
+RECOVERY_ALPHABET = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ"
+HANDOFF_RELPATH = Path("etc/mercury/install-handoff.json")
 
 
 class InstallError(Exception):
@@ -128,11 +133,25 @@ def eligible(device, excluded, allow_loop=False):
     )
 
 
+def disk_sequence(name):
+    """The kernel gives a replacement disk a new number even if its path is reused."""
+    try:
+        return int(Path("/sys/class/block", name, "diskseq").read_bytes())
+    except (OSError, ValueError):
+        return None
+
+
+def in_use(device):
+    return any(d.get("mountpoint") or any(d.get("mountpoints") or [])
+               for d in walk_devices([device]))
+
+
 def list_disks(devices, excluded):
     return [
         {
             "path": disk["path"],
             "name": disk["name"],
+            "diskseq": disk_sequence(disk["name"]),
             "model": (disk.get("model") or "").strip(),
             "serial": (disk.get("serial") or "").strip(),
             "size_bytes": int(disk["size"]),
@@ -145,7 +164,8 @@ def list_disks(devices, excluded):
                 for part in disk.get("children", []) if part["type"] == "part"
             ],
         }
-        for disk in devices if eligible(disk, excluded)
+        for disk in devices if eligible(disk, excluded) and not in_use(disk)
+        and int(disk["size"]) > DEFAULT_ESP_MIB * 1024**2
     ]
 
 
@@ -169,7 +189,7 @@ def is_block_device(path):
         return False
 
 
-def validate_disk(disk, allow_loop, esp_size):
+def validate_disk(disk, allow_loop, esp_size, expected_sequence=None):
     if not disk.startswith("/dev/") or not is_block_device(disk):
         raise InstallError(f"{disk} is not a block device under /dev")
     devices = lsblk()
@@ -177,9 +197,10 @@ def validate_disk(disk, allow_loop, esp_size):
     target = next((device for device in devices if os.path.realpath(device["path"]) == disk), None)
     if target is None or not eligible(target, excluded, allow_loop):
         raise InstallError(f"{disk} is not an eligible whole disk")
-    for device in walk_devices([target]):
-        if device.get("mountpoint") or any(device.get("mountpoints") or []):
-            raise InstallError(f"{device['path']} is currently in use by a mount or swap")
+    if expected_sequence is not None and disk_sequence(target["name"]) != expected_sequence:
+        raise InstallError("The selected drive changed. Scan again and choose a drive.")
+    if in_use(target):
+        raise InstallError(f"{disk} is currently in use by a mount or swap")
     if int(target["size"]) <= esp_size * 1024 ** 2:
         raise InstallError(f"{disk} has insufficient space for a {esp_size} MiB ESP and root partition")
     return target["type"] == "loop"
@@ -226,6 +247,8 @@ def validate_options(args):
         raise InstallError("installation requires root")
     if args.encrypt != (args.passphrase_fd is not None):
         raise InstallError("--encrypt and --passphrase-fd must be used together")
+    if args.recovery_key and not args.encrypt:
+        raise InstallError("--recovery-key requires --encrypt")
     if args.hostname is not None and not valid_hostname(args.hostname):
         raise InstallError("invalid RFC 1123 hostname")
     if args.esp_size_mib < 512:
@@ -335,10 +358,38 @@ def mounted(target, *args, recursive=False):
             cleanup(command, "umount", *options, str(target))
 
 
-def configure(mnt, hostname, no_wifi_handoff):
+def generate_recovery_key():
+    return "-".join(
+        "".join(secrets.choice(RECOVERY_ALPHABET) for _ in range(4))
+        for _ in range(8)
+    )
+
+
+def enroll_recovery_key(root, passphrase, recovery_key):
+    MOUNT_PARENT.mkdir(parents=True, exist_ok=True, mode=0o700)
+    with tempfile.NamedTemporaryFile(dir=MOUNT_PARENT, delete=False) as stream:
+        key_path = Path(stream.name)
+        try:
+            os.fchmod(stream.fileno(), 0o600)
+            stream.write(recovery_key.encode("utf-8"))
+            stream.close()
+            command(
+                "cryptsetup", "luksAddKey", "--batch-mode", "--key-file", "-",
+                root, str(key_path), input_bytes=passphrase,
+            )
+        finally:
+            key_path.unlink(missing_ok=True)
+
+
+def configure(mnt, hostname, no_wifi_handoff, *, encrypted=False):
     profiles = {} if no_wifi_handoff else wifi_profiles()
-    if not profiles and hostname is None:
-        return 0
+    handoff = {
+        "installed_from_live": True,
+        "encrypted": bool(encrypted),
+        "wifi_profiles_copied": len(profiles),
+    }
+    if hostname is not None:
+        handoff["hostname"] = hostname
     with work_directory() as deploy:
         with mounted(deploy, "bootc", "install", "mount", "--sysroot", str(mnt),
                      "--latest", recursive=True):
@@ -349,7 +400,61 @@ def configure(mnt, hostname, no_wifi_handoff):
                     write_config(destination / name, data, 0o600)
             if hostname is not None:
                 write_config(deploy / "etc/hostname", (hostname + "\n").encode(), 0o644)
+            handoff_path = deploy / HANDOFF_RELPATH
+            handoff_path.parent.mkdir(parents=True, exist_ok=True, mode=0o755)
+            write_config(
+                handoff_path,
+                (json.dumps(handoff, sort_keys=True) + "\n").encode("utf-8"),
+                0o644,
+            )
     return len(profiles)
+
+
+def oci_source_bytes(source_imgref):
+    transport, _, source = source_imgref.partition(":")
+    if transport != "oci":
+        return 0
+    layout = Path(source)
+    if not (layout / "oci-layout").is_file():
+        layout = Path(source.rsplit(":", 1)[0])
+    blobs = layout / "blobs"
+    if not blobs.is_dir():
+        return 0
+    total = 0
+    for root_dir, _, files in os.walk(blobs):
+        for name in files:
+            try:
+                total += (Path(root_dir) / name).stat().st_size
+            except OSError:
+                pass
+    return total
+
+
+def report_copy_activity(mnt, stage, stopped, expected_bytes=0):
+    # bootc 1.17 does not expose progress-fd for composefs installs. Measure
+    # actual bytes written to the freshly formatted btrfs target and map them
+    # smoothly across 52%..85% when the offline OCI size is known.
+    last = 0
+    estimate = int(expected_bytes * 1.15) if expected_bytes > 0 else 0
+    while not stopped.wait(0.5):
+        try:
+            stats = os.statvfs(mnt)
+        except OSError:
+            continue
+        used = (stats.f_blocks - stats.f_bfree) * stats.f_frsize
+        if used > last:
+            if estimate > 0:
+                fraction = min(used / estimate, 0.97)
+                percent = 52 + int(33 * fraction)
+            else:
+                percent = 50
+            stage(
+                "install",
+                percent,
+                f"Writing the system · {used / 1024**2:,.0f} MiB on disk",
+                written_bytes=used,
+            )
+            last = used
 
 
 def install(args, stage):
@@ -358,13 +463,14 @@ def install(args, stage):
     disk = os.path.realpath(args.disk)
     # Validate before opening the device, then refresh mount and device state
     # under the lock before the first write.
-    validate_disk(disk, args.allow_loop, args.esp_size_mib)
+    validate_disk(disk, args.allow_loop, args.esp_size_mib, args.expect_diskseq)
     passphrase = read_passphrase(args.passphrase_fd) if args.encrypt else None
     esp, root = (partition_path(disk, number) for number in (1, 2))
     luks_uuid = None
+    recovery_key = None
     root_block = root
     with lock_disk(disk), ExitStack() as resources:
-        is_loop = validate_disk(disk, args.allow_loop, args.esp_size_mib)
+        is_loop = validate_disk(disk, args.allow_loop, args.esp_size_mib, args.expect_diskseq)
         stage("partition", 15, f"Partitioning {disk}")
         partition_disk(disk, args.esp_size_mib, is_loop, (esp, root))
 
@@ -372,6 +478,9 @@ def install(args, stage):
             stage("encrypt", 25, "Setting up LUKS2 encryption")
             command("cryptsetup", "luksFormat", "--type", "luks2", "--pbkdf", "argon2id",
                     "--batch-mode", "--key-file", "-", root, input_bytes=passphrase)
+            if args.recovery_key:
+                recovery_key = generate_recovery_key()
+                enroll_recovery_key(root, passphrase, recovery_key)
             luks_uuid = identifier("cryptsetup", "luksUUID", root)
             mapper = f"mercury-install-root-{uuid4().hex}"
             root_block = f"/dev/mapper/{mapper}"
@@ -410,18 +519,31 @@ def install(args, stage):
                           "--karg", f"rd.luks.options={luks_uuid}=discard"))
         for karg in args.extra_karg:
             bootc.extend(("--karg", karg))
-        command(*bootc, str(mnt))
+        stopped = threading.Event()
+        expected = oci_source_bytes(args.source_imgref)
+        reporter = threading.Thread(
+            target=report_copy_activity, args=(mnt, stage, stopped, expected)
+        )
+        reporter.start()
+        try:
+            command(*bootc, str(mnt))
+        finally:
+            stopped.set()
+            reporter.join()
 
         stage("configure", 88, "Applying settings to the installed system")
-        copied = configure(mnt, args.hostname, args.no_wifi_handoff)
+        copied = configure(mnt, args.hostname, args.no_wifi_handoff, encrypted=args.encrypt)
         stage("finalize", 95, "Syncing and unmounting the installed system")
         command("sync")
 
-    return {
+    result = {
         "event": "complete", "percent": 100, "disk": disk, "encrypted": args.encrypt,
         "esp_part": esp, "root_part": root, "luks_uuid": luks_uuid, "root_uuid": root_uuid,
         "target_imgref": args.target_imgref, "wifi_profiles_copied": copied,
     }
+    if recovery_key is not None:
+        result["recovery_key"] = recovery_key
+    return result
 
 
 def parse_args(argv):
@@ -431,12 +553,14 @@ def parse_args(argv):
     disks.add_argument("--json", action="store_true")
     run = subcommands.add_parser("run")
     run.add_argument("--disk", required=True)
+    run.add_argument("--expect-diskseq", type=int)
     run.add_argument("--encrypt", action="store_true")
+    run.add_argument("--recovery-key", action="store_true")
     run.add_argument("--passphrase-fd", type=int)
     run.add_argument("--source-imgref", default=DEFAULT_SOURCE)
     run.add_argument("--target-imgref", default=DEFAULT_TARGET)
     run.add_argument("--hostname")
-    run.add_argument("--esp-size-mib", type=int, default=2048)
+    run.add_argument("--esp-size-mib", type=int, default=DEFAULT_ESP_MIB)
     run.add_argument("--extra-karg", action="append", default=[])
     run.add_argument("--no-wifi-handoff", action="store_true")
     run.add_argument("--allow-loop", action="store_true")
@@ -452,11 +576,13 @@ def main(argv=None):
     def emit(event):
         print(json.dumps(event), flush=True)
 
-    def stage(name, percent, message):
+    def stage(name, percent, message, **extra):
         nonlocal current_stage
         current_stage = name
         if args.json:
-            emit({"event": "stage", "stage": name, "percent": percent, "message": message})
+            payload = {"event": "stage", "stage": name, "percent": percent, "message": message}
+            payload.update(extra)
+            emit(payload)
         else:
             print(f"{percent:3}%  {message}", flush=True)
 
