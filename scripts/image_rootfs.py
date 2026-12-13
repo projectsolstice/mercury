@@ -15,8 +15,8 @@ def children(directory):
         return sorted(entries, key=lambda e: e.name)
 
 
-def capture(root, output):
-    """Run under fakecap before CAS drops modes, owners and extended attributes."""
+def capture(root, output, *, read_xattrs=True):
+    """Record metadata, including file capabilities when running under fakecap."""
     links = {}
 
     def visit(path, rel):
@@ -28,10 +28,11 @@ def capture(root, output):
                 key = info.st_dev, info.st_ino
                 link = links.get(key)
                 links.setdefault(key, rel)
-            for name in sorted(os.listxattr(path, follow_symlinks=False)):
-                # Internal CAS checksums are invalid after stamping os-release.
-                if name != "user.checksum.sha256":
-                    attrs[name] = os.getxattr(path, name, follow_symlinks=False).hex()
+            if read_xattrs:
+                for name in sorted(os.listxattr(path, follow_symlinks=False)):
+                    # Internal CAS checksums are invalid after stamping os-release.
+                    if name != "user.checksum.sha256":
+                        attrs[name] = os.getxattr(path, name, follow_symlinks=False).hex()
         elif not (stat.S_ISDIR(info.st_mode) or stat.S_ISLNK(info.st_mode)):
             raise ValueError(f"unsupported file type: {rel}")
         row = [rel, info.st_mode, info.st_uid, info.st_gid, attrs, link]
@@ -74,10 +75,10 @@ def merge(bundle, boot_manifest, prefixes, required):
                 os.rename(entry.path, target)
         src.rmdir()
 
-    # The boot tree is already a CAS artifact. Its files have ordinary
-    # root ownership and executable bits, unlike the post-install base.
+    # Unlike the base under fakecap, the boot tree comes straight from CAS.
+    # It has no stored xattrs and its mount can reject listxattr with ENOTSUP.
     with (bundle / "metadata.jsonl").open("a") as out:
-        capture(upper, out)
+        capture(upper, out, read_xattrs=False)
     add(upper, root, "")
     with owners.open("a") as out:
         out.write(boot_manifest.read_text())

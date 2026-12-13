@@ -1,4 +1,5 @@
 """Offline tests for the BuildStream to Chunkah filesystem handoff."""
+import errno
 import io
 import json
 import os
@@ -33,6 +34,18 @@ class RootfsTests(unittest.TestCase):
         with self.metadata.open("w") as out:
             image.capture(self.root, out)
         image.merge(self.bundle, self.boot_owners, ["/usr/lib/modules"], ["/usr/lib/os-release"])
+
+    def test_only_base_requires_xattr_support(self):
+        unsupported = OSError(errno.ENOTSUP, "boot CAS mount")
+        with patch.object(os, "listxattr", side_effect=unsupported):
+            with self.assertRaises(OSError):
+                image.capture(self.root, io.StringIO())
+        with self.metadata.open("w") as out:
+            image.capture(self.root, out)
+        with patch.object(os, "listxattr", side_effect=unsupported) as probe:
+            image.merge(self.bundle, self.boot_owners, ["/usr/lib/modules"], ["/usr/lib/os-release"])
+            probe.assert_not_called()
+        self.assertEqual((self.root / "usr/lib/modules/kernel").read_bytes(), b"kernel")
 
     def test_round_trip(self):
         self.release.chmod(0o640)
