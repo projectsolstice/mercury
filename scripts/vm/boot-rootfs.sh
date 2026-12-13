@@ -17,7 +17,7 @@ cleanup() {
         wait "$pid" 2>/dev/null
     done
     if (( status )); then
-        tail -150 "$serial" "$logs/virtiofsd.log"
+        tail -n 150 "$serial" "$logs/virtiofsd.log"
     fi
     rm -rf "$work"
     exit "$status"
@@ -67,11 +67,13 @@ for _ in {1..100}; do
     sleep .1
 done
 [[ -S "$work/fs.sock" ]]
-qemu-system-x86_64 -enable-kvm -machine q35,memory-backend=mem -cpu host -smp 4 -m 4096 \
+# As in the local bcvk test, request a VESA framebuffer for simpledrm.
+# Headless QEMU otherwise starts in VGA text mode with no DRM device for niri.
+qemu-system-x86_64 -vga std -enable-kvm -machine q35,memory-backend=mem -cpu host -smp 4 -m 4096 \
     -object memory-backend-memfd,id=mem,size=4096M,share=on \
     -chardev socket,id=fs,path="$work/fs.sock" -device vhost-user-fs-pci,chardev=fs,tag=mercury \
     -kernel "${kernels[0]}" -initrd "$work/initrd" \
-    -append 'console=tty0 console=ttyS0 rw selinux=0 mercury.oobe=0 systemd.show_status=true systemd.log_target=console systemd.mask=bootloader-update.service systemd.mask=systemd-journal-flush.service' \
+    -append 'vga=791 console=tty0 console=ttyS0 rw selinux=0 mercury.oobe=0 systemd.show_status=true systemd.log_target=console systemd.mask=bootloader-update.service systemd.mask=systemd-journal-flush.service' \
     -nic none -display none -serial "file:$serial" -monitor none -no-reboot &
 qemu_pid=$!
 deadline=$((SECONDS + limit))
