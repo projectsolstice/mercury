@@ -22,6 +22,8 @@ Workflow YAML under `.github/workflows/` is the source of truth.
 - **Mercury-only, artifacts-only**: skips artifacts already served by `gbm.gnome.org` or `cache.freedesktop-sdk.io`, and refuses source pushes (so local checkout files / Secure Boot keys never leave the runner).
 - **Parallel slices**: `kernel`, `desktop`, and `userland` push unsigned artifacts in parallel before `image` assembles `oci/mercury.bst`.
 
+Desktop and userland select Mercury packages from the evaluated runtime graph and build them with `--deps none`. BuildStream still resolves build dependencies on cache misses. The kernel slice builds the complete unsigned boot layer. The image job pulls the full runtime closure once for assembly.
+
 ## Final image job
 
 The image job uses a read-only cache. On signed builds, BuildStream resolves the EFI chain and signed modules as part of the final image graph after the unsigned base is ready. The key stays local through checkout.

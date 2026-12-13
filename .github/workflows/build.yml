@@ -111,6 +111,8 @@ jobs:
         uses: ./.github/actions/bst-build
         with:
           targets: ${{ matrix.targets }}
+          # The kernel slice produces a complete boot layer, not a package stack.
+          package-slice: ${{ matrix.name != 'kernel' }}
           cache-push: 'true'
           registry-token: ${{ github.token }}
           log-name: buildstream-logs-${{ matrix.name }}

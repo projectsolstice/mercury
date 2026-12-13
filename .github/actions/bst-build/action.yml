@@ -8,6 +8,9 @@ inputs:
   targets:
     description: Space-separated BuildStream targets to build.
     required: true
+  package-slice:
+    description: Build only Mercury packages in the supplied runtime stacks.
+    default: 'false'
   cache-push:
     description: Push built artifacts to the ghcr cache ('true' or 'false').
     required: true
@@ -55,13 +58,13 @@ runs:
       env:
         BST_FLAGS: --no-interactive --config /src/buildstream-ci.conf
         TARGETS: ${{ inputs.targets }}
+        PACKAGE_SLICE: ${{ inputs.package-slice }}
         BUDGET: ${{ inputs.budget-minutes }}
       run: |
         set -o pipefail
         mkdir -p logs
         status=0
-        # shellcheck disable=SC2086 # TARGETS is a list of element names.
-        timeout --kill-after=2m "${BUDGET}m" just bst build $TARGETS 2>&1 | tee logs/bst-console.log || status=$?
+        timeout --kill-after=2m "${BUDGET}m" bash scripts/build-ci.sh 2>&1 | tee logs/bst-console.log || status=$?
         if [ "$status" = 124 ] || [ "$status" = 137 ]; then
           # timeout signals `just`, not the bst container it started.
           podman ps --format '{{.ID}} {{.Names}}' | awk '$2 != "bst-cache-proxy" {print $1}' | xargs -r podman kill
