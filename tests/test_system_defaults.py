@@ -96,6 +96,10 @@ class SystemDefaultsTests(unittest.TestCase):
         self.assertIn("freedesktop-sdk.bst:components/shadow.bst", stack)
         self.assertNotIn("freedesktop-sdk.bst:vm/config/useradd-default.bst", stack)
 
+    def test_coreutils_is_in_the_image_manifest(self):
+        deps = (ROOT / "elements/deps.bst").read_text()
+        self.assertIn("  - freedesktop-sdk.bst:bootstrap/coreutils.bst", deps.splitlines())
+
     def test_fish_is_packaged_and_default_user_shell(self):
         deps = (ROOT / "elements/deps.bst").read_text()
         self.assertIn("gnome-build-meta.bst:freedesktop-sdk-extra.bst:components/fish.bst", deps)
