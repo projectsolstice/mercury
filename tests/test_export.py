@@ -93,9 +93,10 @@ class ExportTests(unittest.TestCase):
             if fail or digest_mismatch:
                 self.assertNotIn("tag final", calls)
             else:
-                self.assertLess(calls.index(" restore "), calls.index("bootc container ukify"))
-                self.assertLess(calls.index("bootc container ukify"), calls.index(" label "))
-                self.assertLess(calls.index(" label "), calls.index("chunkah:test"))
+                self.assertLess(calls.index(" restore "), calls.index(" label "))
+                self.assertLess(calls.index(" label "), calls.index("bootc container ukify"))
+                self.assertLess(calls.index("bootc container ukify"), calls.index(" label --uki-only "))
+                self.assertLess(calls.index(" label --uki-only "), calls.index("chunkah:test"))
                 self.assertLess(calls.index(" verify "), calls.index("compute-composefs-digest"))
                 self.assertLess(calls.index("compute-composefs-digest"), calls.index("tag final"))
             return calls

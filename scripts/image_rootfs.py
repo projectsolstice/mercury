@@ -132,27 +132,28 @@ def restore(root, metadata, owners, version):
     print(f"Restored {len(seen)} entries")
 
 
-def label(root, owners):
+def label(root, owners, *, uki_only=False):
     """Apply Chunkah component xattrs (caller must chroot first)."""
     epoch = int(os.environ.get("SOURCE_DATE_EPOCH", "1320937200"))
     labeled = 0
-    for line in owners:
-        if line.startswith("#") or not line.strip():
-            continue
-        name, component, interval = line.rstrip("\n").split("\t")
-        path = root / name.lstrip("/")
-        try:
-            info = path.lstat()
-        except FileNotFoundError:
-            continue  # split out into the UKI (vmlinuz / initramfs.img)
-        if stat.S_ISREG(info.st_mode):
-            os.setxattr(path, "user.component", component.encode(), follow_symlinks=False)
-            os.setxattr(path, "user.update-interval", interval.encode(), follow_symlinks=False)
-            labeled += 1
+    if not uki_only:
+        for line in owners:
+            if line.startswith("#") or not line.strip():
+                continue
+            name, component, interval = line.rstrip("\n").split("\t")
+            path = root / name.lstrip("/")
+            try:
+                info = path.lstat()
+            except FileNotFoundError:
+                continue  # split out into the UKI (vmlinuz / initramfs.img)
+            if stat.S_ISREG(info.st_mode):
+                os.setxattr(path, "user.component", component.encode(), follow_symlinks=False)
+                os.setxattr(path, "user.update-interval", interval.encode(), follow_symlinks=False)
+                labeled += 1
     uki_dir = root / "boot/EFI/Linux"
     if uki_dir.is_dir():
         root_info = root.lstat()
-        for rel_dir in ("boot/EFI", "boot/EFI/Linux"):
+        for rel_dir in ("boot", "boot/EFI", "boot/EFI/Linux"):
             d = root / rel_dir
             os.chown(d, root_info.st_uid, root_info.st_gid, follow_symlinks=False)
             os.chmod(d, 0o755)
@@ -233,6 +234,7 @@ def main():
     apply.add_argument("version")
     tag = commands.add_parser("label")
     tag.add_argument("bundle", type=Path)
+    tag.add_argument("--uki-only", action="store_true")
     check = commands.add_parser("verify")
     check.add_argument("root", type=Path)
     check.add_argument("metadata", type=Path)
@@ -251,7 +253,7 @@ def main():
         with (args.bundle / "ownership.tsv").open() as owners:
             os.chroot(args.bundle / "rootfs")
             os.chdir("/")
-            label(Path("/"), owners)
+            label(Path("/"), owners, uki_only=args.uki_only)
     else:
         with (args.bundle / "metadata.jsonl").open() as metadata:
             # Contain absolute symlinks within the disposable rootfs.

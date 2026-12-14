@@ -74,6 +74,10 @@ bundle="$PWD/$scratch/bundle"
 date_tag=$(date -u +%Y%m%d)
 echo "==> Restoring rootfs metadata..."
 $SUDO_CMD python3 -I scripts/image_rootfs.py restore "$bundle" "$date_tag"
+echo "==> Labeling rootfs components for Chunkah..."
+# Chunkah preserves user.component / user.update-interval xattrs in the OCI
+# layers, so they must be present before ukify computes the composefs digest.
+$SUDO_CMD python3 -I scripts/image_rootfs.py label "$bundle"
 
 build_uki() {
     local work=$1
@@ -128,8 +132,7 @@ build_uki() {
 }
 
 build_uki "$PWD/$scratch"
-echo "==> Labeling rootfs components for Chunkah..."
-$SUDO_CMD python3 -I scripts/image_rootfs.py label "$bundle"
+$SUDO_CMD python3 -I scripts/image_rootfs.py label --uki-only "$bundle"
 
 labels=(
     --label com.github.containers.toolbox=true
