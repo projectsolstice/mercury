@@ -22,7 +22,7 @@ REQUIRED_KARGS = (
 )
 CORE_APPS = ("nautilus", "gnome-disks", "baobab", "gnome-text-editor")
 TRITON_TOOLS = ("pactl", "rfkill", "curl", "gsettings", "gapplication", "passwd", "ddcutil", "xdg-open", "pkill")
-SCRIPT_TOOLS = ("jq", "zstd")
+SCRIPT_TOOLS = ("python3", "zstd")
 
 
 def _run(argv: list[str], *, env: dict[str, str] | None = None, check: bool = True) -> subprocess.CompletedProcess[str]:

@@ -112,16 +112,22 @@ luks_volumes() {
 tpm_reseal_pcrs() {
     local pub_b64=""
     [ -f "$pcr_pubkey" ] && pub_b64="$(base64 -w0 < "$pcr_pubkey")"
-    cryptsetup luksDump --dump-json-metadata "$1" 2>/dev/null | jq -r --arg pub "$pub_b64" '
-        [.tokens[] | select(.type == "systemd-tpm2")] as $t
-        | if ($t | length) == 0 then "7"
-          elif ($t | length) == 1 then
-            $t[0]
-            | select((.["tpm2-pin"] // false) == false
-                and (.tpm2_pcrlock // false) == false
-                and (.tpm2_pubkey == null or ($pub != "" and .tpm2_pubkey == $pub)))
-            | ((.["tpm2-pcrs"] | select(length > 0)) // [7]) | map(tostring) | join("+")
-          else empty end' 2>/dev/null
+    cryptsetup luksDump --dump-json-metadata "$1" 2>/dev/null | python3 -I -c '
+import json, sys
+pub = sys.argv[1]
+try:
+    data = json.load(sys.stdin)
+except Exception:
+    sys.exit(0)
+tokens = [t for t in data.get("tokens", {}).values() if t.get("type") == "systemd-tpm2"]
+if not tokens:
+    print("7")
+elif len(tokens) == 1:
+    t = tokens[0]
+    if not t.get("tpm2-pin") and not t.get("tpm2_pcrlock") and (t.get("tpm2_pubkey") is None or (pub and t.get("tpm2_pubkey") == pub)):
+        pcrs = t.get("tpm2-pcrs") or [7]
+        print("+".join(str(p) for p in pcrs))
+' "$pub_b64"
 }
 
 tpm_seal() {
