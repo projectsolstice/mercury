@@ -2,6 +2,7 @@
 """Build an offline Mercury live ISO from a local Podman image."""
 
 import argparse
+import concurrent.futures
 from contextlib import contextmanager
 import os
 from pathlib import Path
@@ -24,6 +25,7 @@ except ImportError:
 
 DEFAULT_IMAGE = "localhost/mercury:latest"
 DEFAULT_LABEL = "MERCURY_LIVE"
+DEFAULT_COMPRESSION_LEVEL = 6
 DEFAULT_TOOLS_IMAGE = "localhost/mercury-iso-tools:latest"
 ALPINE_BASE_IMAGE = (
     "docker.io/library/alpine:3.21"
@@ -308,14 +310,21 @@ def _pack_root(root, scratch, iso_root, *, label, compression_level, mkfs, after
         p.write_text(cfg, encoding="ascii")
         boot_files[dst] = p
     build_efi_image(iso_root / "efiboot.img", boot_files, mkfs)
-    if after_efi:
-        after_efi()
-    subprocess.run([
+    squashfs_cmd = [
         "mksquashfs", str(root), str(live_os / "rootfs.squashfs"),
         "-comp", "zstd", "-Xcompression-level", str(compression_level),
         "-noappend", "-wildcards", "-e", "var/cache/*", "tmp/*",
         "run/*", "proc/*", "sys/*", "dev/*",
-    ], check=True)
+    ]
+    if after_efi:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
+            future = pool.submit(after_efi)
+            try:
+                subprocess.run(squashfs_cmd, check=True)
+            finally:
+                future.result()
+    else:
+        subprocess.run(squashfs_cmd, check=True)
 
 
 def _write_iso(iso_root, output, label):
@@ -335,7 +344,7 @@ def _write_iso(iso_root, output, label):
     return output
 
 
-def pack_iso_from_root(root, scratch, output, *, label=DEFAULT_LABEL, compression_level=15, mkfs=None):
+def pack_iso_from_root(root, scratch, output, *, label=DEFAULT_LABEL, compression_level=DEFAULT_COMPRESSION_LEVEL, mkfs=None):
     validate_label(label)
     if not 1 <= compression_level <= 22:
         raise ValueError("SquashFS zstd compression level must be between 1 and 22")
@@ -348,7 +357,7 @@ def pack_iso_from_root(root, scratch, output, *, label=DEFAULT_LABEL, compressio
 
 
 def build_iso(image=DEFAULT_IMAGE, output="mercury-live.iso", *, label=DEFAULT_LABEL,
-              compression_level=15, workdir=None, keep_workdir=False,
+              compression_level=DEFAULT_COMPRESSION_LEVEL, workdir=None, keep_workdir=False,
               tools="auto", tools_image=DEFAULT_TOOLS_IMAGE):
     validate_label(label)
     if not 1 <= compression_level <= 22:
@@ -391,7 +400,7 @@ def main(argv=None):
     parser.add_argument("--image", default=DEFAULT_IMAGE)
     parser.add_argument("--output", default="mercury-live.iso")
     parser.add_argument("--label", default=DEFAULT_LABEL)
-    parser.add_argument("--compression-level", type=int, default=15)
+    parser.add_argument("--compression-level", type=int, default=DEFAULT_COMPRESSION_LEVEL)
     parser.add_argument("--workdir")
     parser.add_argument("--keep-workdir", action="store_true")
     parser.add_argument("--no-sudo", action="store_true")

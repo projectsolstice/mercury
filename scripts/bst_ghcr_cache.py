@@ -46,12 +46,11 @@ import tarfile
 import tempfile
 import threading
 import time
-import urllib.error
 import urllib.parse
-import urllib.request
 from collections.abc import Iterable
 
 import grpc
+import urllib3
 from buildstream._protos.build.bazel.remote.asset.v1 import (
     remote_asset_pb2,
     remote_asset_pb2_grpc,
@@ -95,6 +94,22 @@ def parse_digest(s: str) -> re_pb2.Digest:
 # ── OCI registry client ─────────────────────────────────────────────────────
 
 
+class _HashingWriter:
+    def __init__(self, f):
+        self._f = f
+        self.hasher = hashlib.sha256()
+        self.size = 0
+
+    def write(self, data: bytes) -> int:
+        self.hasher.update(data)
+        n = self._f.write(data)
+        self.size += n
+        return n
+
+    def flush(self) -> None:
+        self._f.flush()
+
+
 class Registry:
     """Minimal OCI distribution client with bearer-token auth (ghcr, registry:2)."""
 
@@ -108,6 +123,12 @@ class Registry:
         self.scope = f"repository:{name}:pull,push" if push else f"repository:{name}:pull"
         self._bearer: str | None = None
         self._lock = threading.Lock()
+        self._known_blobs: set[str] = set()
+        self._http = urllib3.PoolManager(
+            num_pools=8,
+            maxsize=32,
+            retries=urllib3.Retry(total=5, connect=0, read=0, status=0, other=0, redirect=5),
+        )
 
     def _url(self, path: str) -> str:
         return f"{self.scheme}://{self.host}/v2/{self.name}/{path}"
@@ -120,12 +141,19 @@ class Registry:
         query = {"scope": self.scope}
         if "service" in params:
             query["service"] = params["service"]
-        req = urllib.request.Request(f"{realm}?{urllib.parse.urlencode(query)}")
+        headers = {}
         if self.secret:
             basic = base64.b64encode(f"{self.user or 'token'}:{self.secret}".encode()).decode()
-            req.add_header("Authorization", f"Basic {basic}")
-        with urllib.request.urlopen(req, timeout=60) as resp:
-            body = json.load(resp)
+            headers["Authorization"] = f"Basic {basic}"
+        resp = self._http.request(
+            "GET",
+            f"{realm}?{urllib.parse.urlencode(query)}",
+            headers=headers,
+            timeout=60,
+        )
+        if resp.status != 200:
+            raise RuntimeError(f"auth request failed with status {resp.status}")
+        body = json.loads(resp.data)
         self._bearer = body.get("token") or body.get("access_token")
 
     def request(self, method: str, url: str, *, data=None, headers=None, length=None, ok=(200,), stream=False):
@@ -133,54 +161,53 @@ class Registry:
         for attempt in range(5):
             if hasattr(data, "seek"):
                 data.seek(0)
-            req = urllib.request.Request(url, data=data, method=method)
-            for k, v in (headers or {}).items():
-                req.add_header(k, v)
+            req_headers = dict(headers or {})
             if length is not None:
-                req.add_header("Content-Length", str(length))
+                req_headers["Content-Length"] = str(length)
             if self._bearer:
-                # Never forward the token to the blob CDN a redirect points at.
-                req.add_unredirected_header("Authorization", f"Bearer {self._bearer}")
+                # urllib3 strips Authorization automatically on cross-host redirects.
+                req_headers["Authorization"] = f"Bearer {self._bearer}"
             try:
-                resp = urllib.request.urlopen(req, timeout=600)
-            except urllib.error.HTTPError as e:
-                if e.code == 401 and attempt < 2:
-                    e.close()
-                    with self._lock:
-                        self._authenticate(e.headers.get("WWW-Authenticate", ""))
-                    continue
-                if e.code in ok:
-                    return e
-                if e.code in (429, 500, 502, 503, 504) and attempt < 4:
-                    e.close()
-                    time.sleep(2**attempt)
-                    continue
-                raise
-            except (urllib.error.URLError, TimeoutError, ConnectionError):
+                resp = self._http.request(
+                    method,
+                    url,
+                    body=data,
+                    headers=req_headers,
+                    timeout=600,
+                    preload_content=not stream,
+                )
+            except (urllib3.exceptions.HTTPError, TimeoutError, ConnectionError):
                 if attempt < 4:
                     time.sleep(2**attempt)
                     continue
                 raise
-            if resp.status not in ok:
-                raise RuntimeError(f"{method} {url}: unexpected status {resp.status}")
-            if stream:
+            if resp.status == 401 and attempt < 2:
+                challenge = resp.headers.get("WWW-Authenticate", "")
+                resp.drain_conn()
+                resp.release_conn()
+                with self._lock:
+                    self._authenticate(challenge)
+                continue
+            if resp.status in ok:
+                if not stream:
+                    resp.body = resp.data
                 return resp
-            with resp:
-                resp.body = resp.read()
-            return resp
+            status = resp.status
+            resp.drain_conn()
+            resp.release_conn()
+            if status in (429, 500, 502, 503, 504) and attempt < 4:
+                time.sleep(2**attempt)
+                continue
+            raise RuntimeError(f"{method} {url}: unexpected status {status}")
         raise RuntimeError(f"{method} {url}: retries exhausted")
 
     def list_tags(self) -> set[str]:
         tags: set[str] = set()
         url = self._url("tags/list?n=10000")
         while url:
-            try:
-                resp = self.request("GET", url)
-            except urllib.error.HTTPError as e:
-                if e.code == 404:  # repository does not exist yet
-                    e.close()
-                    return tags
-                raise
+            resp = self.request("GET", url, ok=(200, 404))
+            if resp.status == 404:  # repository does not exist yet
+                return tags
             tags.update(t for t in (json.loads(resp.body).get("tags") or []) if HEX64.match(t))
             link = resp.headers.get("Link", "")
             m = re.search(r"<([^>]+)>;\s*rel=\"next\"", link)
@@ -194,25 +221,25 @@ class Registry:
     def download_blob(self, digest: str, dest: str) -> None:
         resp = self.request("GET", self._url(f"blobs/{digest}"), stream=True)
         h = hashlib.sha256()
-        with resp, open(dest, "wb") as f:
-            while chunk := resp.read(CHUNK):
-                h.update(chunk)
-                f.write(chunk)
+        try:
+            with open(dest, "wb") as f:
+                while chunk := resp.read(CHUNK):
+                    h.update(chunk)
+                    f.write(chunk)
+        finally:
+            resp.release_conn()
         if "sha256:" + h.hexdigest() != digest:
             raise RuntimeError(f"blob {digest} failed verification")
 
     def blob_exists(self, digest: str) -> bool:
-        try:
-            self.request("HEAD", self._url(f"blobs/{digest}"))
-            return True
-        except urllib.error.HTTPError as e:
-            if e.code == 404:
-                e.close()
-                return False
-            raise
+        resp = self.request("HEAD", self._url(f"blobs/{digest}"), ok=(200, 404))
+        return resp.status == 200
 
     def upload_blob(self, digest: str, path: str | None = None, data: bytes | None = None) -> None:
+        if digest in self._known_blobs:
+            return
         if self.blob_exists(digest):
+            self._known_blobs.add(digest)
             return
         resp = self.request("POST", self._url("blobs/uploads/"), ok=(202,), length=0, data=b"")
         location = urllib.parse.urljoin(self._url(""), resp.headers["Location"])
@@ -224,6 +251,7 @@ class Registry:
                 self.request("PUT", target, data=f, headers=headers, length=os.path.getsize(path), ok=(201,))
         else:
             self.request("PUT", target, data=data, headers=headers, length=len(data), ok=(201,))
+        self._known_blobs.add(digest)
 
     def put_manifest(self, tag: str, manifest: bytes) -> None:
         self.request(
@@ -453,22 +481,20 @@ class PackCache:
         fd, pack = tempfile.mkstemp(dir=self.blobs.tmp, suffix=".tar.zst")
         os.close(fd)
         try:
-            with tarfile.open(pack, "w:zst") as tar:
-                for h, size in sorted(members.items()):
-                    p = self.blobs.path(h)
-                    if p is None:
-                        raise FileNotFoundError(f"blob {h} missing from local CAS")
-                    info = tarfile.TarInfo(h)
-                    info.size = size
-                    info.mode = 0o644
-                    with open(p, "rb") as f:
-                        tar.addfile(info, f)
-            h = hashlib.sha256()
-            with open(pack, "rb") as f:
-                while chunk := f.read(CHUNK):
-                    h.update(chunk)
-            layer_digest = "sha256:" + h.hexdigest()
-            layer_size = os.path.getsize(pack)
+            with open(pack, "wb") as raw:
+                writer = _HashingWriter(raw)
+                with tarfile.open(fileobj=writer, mode="w:zst") as tar:
+                    for h, size in sorted(members.items()):
+                        p = self.blobs.path(h)
+                        if p is None:
+                            raise FileNotFoundError(f"blob {h} missing from local CAS")
+                        info = tarfile.TarInfo(h)
+                        info.size = size
+                        info.mode = 0o644
+                        with open(p, "rb") as f:
+                            tar.addfile(info, f)
+            layer_digest = "sha256:" + writer.hasher.hexdigest()
+            layer_size = writer.size
             self.registry.upload_blob(EMPTY_CONFIG_DIGEST, data=EMPTY_CONFIG)
             self.registry.upload_blob(layer_digest, path=pack)
         finally:

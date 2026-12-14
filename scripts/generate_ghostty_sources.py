@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import concurrent.futures
 import hashlib
 import json
 from pathlib import Path
@@ -98,11 +99,16 @@ def pin_zig(text: str, version: str, sha: str) -> str:
     return text
 
 
-def render(graph: dict, aliases: list[tuple[str, str]]) -> str:
+def render(graph: dict, aliases: list[tuple[str, str]], max_workers: int = 8) -> str:
+    items = [
+        (zig_hash, dep, url := archive_url(dep["url"]), aliased(url, aliases))
+        for zig_hash, dep in sorted(graph.items(), key=lambda item: item[1]["name"])
+    ]
+    with concurrent.futures.ThreadPoolExecutor(max_workers=max_workers) as pool:
+        refs = list(pool.map(download, (url for _, _, url, _ in items)))
     lines = [BEGIN]
-    for zig_hash, dep in sorted(graph.items(), key=lambda item: item[1]["name"]):
-        url = archive_url(dep["url"])
-        lines.append(f"  # {dep['name']} ({zig_hash})\n  - kind: remote\n    url: {aliased(url, aliases)}\n    ref: {download(url)}\n    directory: zig-deps\n\n")
+    for (zig_hash, dep, _, aliased_url), ref in zip(items, refs):
+        lines.append(f"  # {dep['name']} ({zig_hash})\n  - kind: remote\n    url: {aliased_url}\n    ref: {ref}\n    directory: zig-deps\n\n")
     lines.append(END)
     return "".join(lines)
 
