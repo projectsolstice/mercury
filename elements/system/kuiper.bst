@@ -4,7 +4,7 @@ sources:
 - kind: git_repo
   url: github:projectsolstice/kuiper.git
   track: main
-  ref: 6532aaa698a3f5fc67504bbe4ee727d52844bc53
+  ref: catalog-latest-9-g5488faa34254f550c6a244af527ade18b392e7ad
 
 # Generated from Cargo.lock by scripts/generate_cargo_sources.py.
 - kind: cargo2
