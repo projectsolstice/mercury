@@ -14,8 +14,11 @@ class ExportTests(unittest.TestCase):
             if signing and failure != "missing_key":
                 (root / "files/boot-keys/private").mkdir(parents=True)
                 (root / "files/boot-keys/modules").mkdir(parents=True)
+                (root / "files/boot-keys/pcr").mkdir(parents=True)
                 (root / "files/boot-keys/private/secure-boot.key").write_text("KEY")
                 (root / "files/boot-keys/modules/linux-module-cert.crt").write_text("CERT")
+                (root / "files/boot-keys/private/tpm2-pcr-private-key.pem").write_text("PCR_PRIV")
+                (root / "files/boot-keys/pcr/tpm2-pcr-public-key.pem").write_text("PCR_PUB\n")
             result = subprocess.run(["bash", "-c", r'''
                 image=mercury:latest SUDO_CMD="" chunkah_image=chunkah:test
                 OCI_IMAGE_CREATED="" OCI_IMAGE_REVISION=revision OCI_IMAGE_VERSION=release
@@ -29,15 +32,30 @@ class ExportTests(unittest.TestCase):
                 just() { echo "$@" >>calls; local path=${!#}; fixture "${path#/src/}"; }
                 python3() {
                     echo "$@" >>calls
+                    if [[ $2 == -c ]]; then
+                        command python3 "$@"
+                        return $?
+                    fi
                     if [[ $2 == scripts/uki_pe.py ]]; then
-                        local extra=""
-                        [[ $secure_boot_signing == true ]] && extra=" lockdown=integrity"
-                        if [[ $failure == digest ]]; then
-                            echo "quiet composefs.digest=v1-sha512-12:bad$extra"
-                        else
-                            echo "quiet composefs.digest=v1-sha512-12:deadbeef$extra"
-                        fi
-                        return 0
+                        case "$4" in
+                            .cmdline)
+                                local extra=""
+                                [[ $secure_boot_signing == true ]] && extra=" lockdown=integrity"
+                                if [[ $failure == digest ]]; then
+                                    echo "quiet composefs.digest=v1-sha512-12:bad$extra"
+                                else
+                                    echo "quiet composefs.digest=v1-sha512-12:deadbeef$extra"
+                                fi
+                                return 0 ;;
+                            .pcrpkey)
+                                [[ $secure_boot_signing == true ]] || return 1
+                                echo "PCR_PUB"
+                                return 0 ;;
+                            .pcrsig)
+                                [[ $secure_boot_signing == true ]] || return 1
+                                echo '{"sha256":[{"pcrs":[11],"pkfp":"abc","pol":"def","sig":"ghi"}]}'
+                                return 0 ;;
+                        esac
                     fi
                     [[ $3 != verify || $failure != verify ]] || return 42
                 }
@@ -47,8 +65,9 @@ class ExportTests(unittest.TestCase):
                         'image exists') return 1 ;;
                         'pull --quiet') echo sha256:final ;;
                         'image mount')
-                            mkdir -p mounted/boot/EFI/Linux
+                            mkdir -p mounted/boot/EFI/Linux mounted/usr/lib/systemd
                             echo uki >mounted/boot/EFI/Linux/6.19.0.efi
+                            [[ $secure_boot_signing == true ]] && printf 'PCR_PUB\n' >mounted/usr/lib/systemd/tpm2-pcr-public-key.pem
                             echo "$PWD/mounted" ;;
                         'run --rm')
                             if [[ " $* " == *" bootc container ukify "* ]]; then
@@ -117,6 +136,18 @@ class ExportTests(unittest.TestCase):
         self.assertIn("SIGN_UKI=true", calls)
         self.assertIn("/run/secrets/secure-boot.key:ro", calls)
         self.assertIn("/run/secrets/secure-boot.crt:ro", calls)
+        self.assertIn("/run/secrets/tpm2-pcr-private-key.pem:ro", calls)
+        self.assertIn("/run/secrets/tpm2-pcr-public-key.pem:ro", calls)
+        self.assertIn("--no-sign-kernel", calls)
+        self.assertIn("--pcr-private-key /run/secrets/tpm2-pcr-private-key.pem", calls)
+        self.assertIn("--pcr-public-key /run/secrets/tpm2-pcr-public-key.pem", calls)
+        self.assertIn("--pcrpkey /run/secrets/tpm2-pcr-public-key.pem", calls)
+        self.assertIn("--phases enter-initrd", calls)
+
+    def test_local_signed_export_verifies_pcr_sections(self):
+        calls = self.run_export(ci=False, signing=True)
+        self.assertIn(".pcrpkey --text", calls)
+        self.assertIn(".pcrsig --text", calls)
 
     def test_signing_fails_closed_without_key(self):
         self.run_export(signing=True, failure="missing_key")

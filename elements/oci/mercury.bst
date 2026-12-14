@@ -27,6 +27,7 @@ config:
         /ownership/ownership/manifest.tsv \
         --allow-prefix /usr/lib/modules \
         --allow-prefix /usr/lib/mercury/secure-boot \
+        --allow-prefix "%{indep-libdir}/systemd/tpm2-pcr-public-key.pem" \
         --allow-prefix "%{indep-libdir}/systemd/boot/efi/systemd-boot%{efi-arch}.efi.signed" \
         --allow-prefix "%{libexecdir}/fwupd/efi/fwupd%{efi-arch}.efi.signed" \
         --allow-prefix /usr/lib/bootc/kargs.d/20-lockdown.toml \

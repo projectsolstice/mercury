@@ -3,7 +3,7 @@
 set -euo pipefail
 pkgs=(qemu-system-x86 ovmf python3-venv umoci cpio)
 case "$SIGN" in
-    true) pkgs+=(busybox-static dosfstools mtools) ;;
+    true) pkgs+=(busybox-static dosfstools mtools swtpm) ;;
     false) pkgs+=(virtiofsd) ;;
     *) echo "Unexpected SIGN value: $SIGN" >&2; exit 1 ;;
 esac
