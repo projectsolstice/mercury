@@ -244,17 +244,24 @@ jobs:
           umask 077
           printf '%s\n' "$MERCURY_SECURE_BOOT_KEY" > files/boot-keys/private/secure-boot.key
 
-      # PR builds generate throw-away ephemeral Secure Boot + PCR 11 keys so
-      # PRs exercise the exact same signed UKI, Secure Boot, LUKS2, and TPM2
-      # test pipeline as main without ever accessing production secrets.
-      # buildstream-ci.conf is read-only here, so nothing signed with ephemeral
-      # keys ever touches the GHCR artifact cache.
+      # PR builds generate throw-away ephemeral Secure Boot + PCR 11 keys under
+      # files/boot-keys/private/ (keeping files/boot-keys/modules/linux-module-cert.crt
+      # untouched so linux.bst stays cached) so PRs exercise the exact same signed
+      # UKI, Secure Boot, LUKS2, and TPM2 pipeline as main without ever accessing
+      # production secrets. buildstream-ci.conf is read-only here, so nothing signed
+      # with ephemeral keys ever touches the GHCR artifact cache.
       - name: Generate ephemeral test signing keys (PR)
         if: env.SIGN != 'true'
         run: |
-          rm -f files/boot-keys/modules/linux-module-cert.crt files/boot-keys/pcr/tpm2-pcr-public-key.pem
-          just secure-boot-keygen test
-          just pcr-keygen
+          umask 077
+          mkdir -p files/boot-keys/private
+          conf=$(mktemp); trap 'rm -f "$conf"' EXIT
+          printf '[req]\ndistinguished_name=dn\nprompt=no\nx509_extensions=ext\n[dn]\nO=Project Solstice\nOU=Mercury\nCN=TEST Mercury Secure Boot Signing Key - do not ship\n[ext]\nbasicConstraints=critical,CA:FALSE\nkeyUsage=digitalSignature\nextendedKeyUsage=codeSigning\nsubjectKeyIdentifier=hash\nauthorityKeyIdentifier=keyid\n' > "$conf"
+          openssl req -x509 -new -quiet -config "$conf" -newkey rsa:4096 -sha256 -nodes -days 36500 \
+            -keyout files/boot-keys/private/secure-boot.key -out files/boot-keys/private/secure-boot.crt
+          openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 -out files/boot-keys/private/tpm2-pcr-private-key.pem
+          openssl pkey -in files/boot-keys/private/tpm2-pcr-private-key.pem -pubout -out files/boot-keys/private/tpm2-pcr-public-key.pem
+          chmod 644 files/boot-keys/private/secure-boot.crt files/boot-keys/private/tpm2-pcr-public-key.pem
 
       # BuildStream schedules the signed EFI chain and modules via oci/mercury.bst.
       - name: Build signed image
@@ -342,7 +349,7 @@ jobs:
 
       - name: Remove signing keys
         if: always()
-        run: rm -f files/boot-keys/private/secure-boot.key files/boot-keys/private/tpm2-pcr-private-key.pem
+        run: rm -f files/boot-keys/private/secure-boot.key files/boot-keys/private/secure-boot.crt files/boot-keys/private/tpm2-pcr-private-key.pem files/boot-keys/private/tpm2-pcr-public-key.pem
 
       # Run negative Secure Boot probe and full install-test (unencrypted + LUKS2
       # + swtpm PCR 11+7 auto-unlock) concurrently on both PRs and main.
