@@ -7,7 +7,7 @@ Workflow YAML under `.github/workflows/` is the source of truth.
 | Workflow | Trigger | Purpose |
 |---|---|---|
 | `validate.yml` | PRs, `main`, merge queue | `just validate`, `just test-cache-proxy`, submodule check, `zizmor` |
-| `build.yml` | `main` pushes, `build`-labeled same-repo PRs, manual/continuation | Parallel `slice` builds → `image` (assemble, export, chunkify, lint, boot-test; on `main`: read-only Secure Boot sign, Secure Boot probe, `install-test`, push `:sha`, cosign sign+verify, tag `:latest` + `:YYYY.MM.DD`, SBOM attest) |
+| `build.yml` | `main` pushes, `build`-labeled same-repo PRs, manual/continuation | Parallel `slice` builds → `image` (assemble, check out, pack, lint, boot-test; on `main`: read-only Secure Boot sign, Secure Boot probe, `install-test`, push `:sha`, cosign sign+verify, tag `:latest` + `:YYYY.MM.DD`, SBOM attest) |
 | `update-sources.yml` | Daily schedule, dispatch | Runs `scripts/update_sources.py` + `scripts/update_pr.py` per group (`updates.toml`) |
 | `update-automerge.yml` | `Build Mercury` completion | Auto-rebases `automerge`-labeled update PRs after Validate, `zizmor`, bot authorship, and `image` pass |
 | `build-health.yml` | Daily schedule, manual | Opens/closes an issue when `main` stops publishing |
@@ -19,8 +19,19 @@ Workflow YAML under `.github/workflows/` is the source of truth.
 `just cache-proxy` runs `scripts/bst_ghcr_cache.py` on localhost: a Remote Asset / CAS / ByteStream gRPC server storing one zstd pack per artifact in `ghcr.io/projectsolstice/mercury-bst-cache` (tagged by SHA-256 of the Remote Asset URI).
 
 - **Lazy pulls & incremental pushes**: packs download on demand and upload immediately after each build; `main` dispatches up to 3 continuations if a cold build hits the time budget.
-- **Mercury-only, artifacts-only**: skips artifacts already served by `gbm.gnome.org` or `cache.freedesktop-sdk.io`, and refuses source pushes (so local checkout files / Secure Boot keys never leave the runner).
-- **Parallel slices**: `kernel`, `desktop`, and `userland` push unsigned artifacts in parallel before `image` assembles `oci/mercury.bst`.
+- **Mercury-only slices, runtime upstream mirror**: slice builds skip artifacts already served by `gbm.gnome.org` or `cache.freedesktop-sdk.io` (avoiding build-only deps like LLVM/Rust) and refuse all source pushes. After `Build image` (before any signing key is staged), `image` mirrors `oci/layers/mercury-stack.bst`'s runtime closure into GHCR so subsequent runs pull from GHCR instead of `gbm.gnome.org`.
+- **Parallel slices**: `kernel`, `desktop`, and `userland` push unsigned artifacts in parallel before `image` assembles `oci/mercury.bst`. The `desktop` and `userland` slices extract Mercury packages from the evaluated runtime graph and build them with `--deps none` (BuildStream still resolves build dependencies on misses); `kernel` builds the full unsigned boot layer. The `image` job pulls the complete runtime closure once for assembly.
+
+## Final image job
+
+The `image` job uses a read-only cache. On `main`, BuildStream stages the local Secure Boot key, builds the signed boot layer and `oci/mercury.bst`, and checks out a private (non-hardlinked) copy of the rootfs before removing the key. Cache cleanup and VM tooling setup run in the background while Chunkah packs the image, and both finish before VM tests start.
+
+CI keeps the resulting OCI layout, verifies its config labels, unpacks it with `umoci raw unpack`, checks the restored filesystem metadata, and runs `just lint` via Podman's `--rootfs` mode.
+
+- **PR builds**: boot the unpacked rootfs directly in QEMU over `virtiofs` and stream guest checks over serial. (Local `just boot-test` still uses `bcvk`.)
+- **Main builds**: run the Secure Boot probe and `install-test` concurrently against the same OCI layout using separate disks and firmware, then publish with `skopeo copy` (zstd-compressed) once both pass.
+
+Renovate tracks `virt-firmware` in `build.yml` and `chunkah` in `Justfile`. PR builds verify `virt-fw-vars` enrollment against a disposable OVMF varstore and the public module certificate; signed builds also boot the full EFI chain.
 
 ## Secrets & Variables
 

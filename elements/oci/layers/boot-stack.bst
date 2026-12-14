@@ -6,7 +6,7 @@
 # pull it from the cache instead of rebuilding it.
 #
 # Every dependency must stage only its own files (no runtime dependencies
-# that the base also contains); oci_append_layer.py rejects a boot layer
+# that the base also contains); image_rootfs.py rejects a boot layer
 # that touches paths outside its allowed prefixes.
 kind: stack
 

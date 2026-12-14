@@ -9,6 +9,7 @@ export image := image_name + ":" + image_tag
 export secure_boot_signing := env("BUILD_SECURE_BOOT_SIGNING", "false")
 export base_dir := env("BUILD_BASE_DIR", ".")
 export bst2_image := env("BST2_IMAGE", "registry.gitlab.com/freedesktop-sdk/infrastructure/freedesktop-sdk-docker-images/bst2:latest@sha256:1fd500d753dc87d74bfd53c10d6bd45be1ecfe078952db6c576f5534a44185db")
+export chunkah_image := env("CHUNKAH_IMAGE", "quay.io/coreos/chunkah:v0.6.0@sha256:ff8b8b466a942ec6000445d4001fc661e2fc5a952ad9ee29b4de9ab09d1d1708")
 export SUDO_CMD := if `id -u` == "0" { "" } else { "sudo" }
 export vm_ram := env("VM_RAM", "8192")
 export vm_cpus := env("VM_CPUS", "4")
@@ -60,7 +61,7 @@ cache-proxy $action="start":
         -e CACHE_REPO="${CACHE_REPO:-ghcr.io/projectsolstice/mercury-bst-cache}" \
         -e CACHE_PUSH="${CACHE_PUSH:-0}" \
         -e REGISTRY_USER -e REGISTRY_TOKEN -e CACHE_SOURCE \
-        -e UPSTREAMS="https://gbm.gnome.org:11003,https://cache.freedesktop-sdk.io:11001" \
+        -e UPSTREAMS="${UPSTREAMS-https://gbm.gnome.org:11003,https://cache.freedesktop-sdk.io:11001}" \
         -e USED_LOG=/store/used.log \
         "${bst2_image}" python3 /scripts/bst_ghcr_cache.py >/dev/null
     for _ in $(seq 120); do
@@ -121,15 +122,19 @@ build:
     just export
 
 [group('build')]
-[doc('Export the built OCI image into podman')]
+[doc('Pack oci/mercury.bst with Chunkah and load it into Podman')]
 export:
     @bash scripts/export.sh
+
+[private]
+pack-checked-out scratch:
+    @bash scripts/export.sh --checked-out {{quote(scratch)}}
 
 [group('build')]
 [doc('Remove generated build and test artifacts')]
 clean:
     rm -f bootable.raw .ovmf-vars.fd mercury-live.iso install-test.raw install-test-luks.raw install-test-serial.log install-test-vars.fd
-    rm -rf .build-out .build-ownership logs/boot-test
+    $SUDO_CMD rm -rf .build-out .build-out.* .build-ownership logs/boot-test
 
 [group('build')]
 [doc('Build the offline UEFI live installer ISO from a local OCI image')]
@@ -150,13 +155,9 @@ _require-bcvk: _require-image
 
 [group('vm')]
 [doc('Run unencrypted + LUKS2 install, OOBE, and boot checks in QEMU')]
-install-test $base_dir=base_dir: _require-image
+install-test $base_dir=base_dir:
+    @if [ -z "${MERCURY_ROOTFS:-}" ]; then just _require-image; fi
     @bash scripts/vm/install-test.sh
-
-[group('build')]
-[doc('Rechunk an image into content-addressed layers with chunkah')]
-chunkify $image_ref:
-    @bash scripts/chunkify.sh
 
 [group('vm')]
 [doc('Boot the built image in an ephemeral bcvk VM')]
@@ -164,7 +165,7 @@ boot-fast: _require-bcvk
     $SUDO_CMD bcvk ephemeral run-ssh --memory "${vm_ram}M" --vcpus "$vm_cpus" "localhost/$image"
 
 [group('vm')]
-[doc('Boot the image headless and check graphical.target (CI smoke test)')]
+[doc('Boot the image headless and run runtime checks')]
 boot-test: _require-bcvk
     @bash scripts/vm/boot-test.sh
 
@@ -206,8 +207,10 @@ verify $image_ref="":
 lint:
     #!/usr/bin/env bash
     set -euo pipefail
-    $SUDO_CMD podman run --rm --privileged --pull=never "$image" bootc container lint
-    $SUDO_CMD podman run --rm -i --pull=never "$image" bash -s <<'CHECKS'
+    target=(--pull=never "$image")
+    if [[ -n ${MERCURY_ROOTFS:-} ]]; then target=(--rootfs "$MERCURY_ROOTFS:O"); fi
+    $SUDO_CMD podman run --rm --privileged "${target[@]}" bootc container lint
+    $SUDO_CMD podman run --rm -i "${target[@]}" bash -s <<'CHECKS'
     set -uo pipefail
     STATUS=0; SD=/usr/lib/systemd
     fail() { echo "FAIL: $1" >&2; STATUS=1; }

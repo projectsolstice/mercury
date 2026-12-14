@@ -18,7 +18,7 @@ on:
       - "project.conf"
       - "include/**"
       - "scripts/bst_ghcr_cache.py"
-      - "scripts/oci_append_layer.py"
+      - "scripts/image_rootfs.py"
       - "scripts/*.sh"
       - "scripts/vm/**"
       - ".github/workflows/build.yml"
@@ -111,11 +111,13 @@ jobs:
         uses: ./.github/actions/bst-build
         with:
           targets: ${{ matrix.targets }}
+          # Kernel slice builds the full boot layer.
+          package-slice: ${{ matrix.name != 'kernel' }}
           cache-push: 'true'
           registry-token: ${{ github.token }}
           log-name: buildstream-logs-${{ matrix.name }}
 
-  # Assemble, export, rechunk, lint, and boot-test the image on one runner so
+  # Assemble, pack, lint, and boot-test the image on one runner so
   # `oci/mercury.bst` never leaves the runner between build and export. On main
   # / dispatch, switches the cache proxy to read-only before staging the Secure
   # Boot key, runs install-test, then signs and publishes.
@@ -151,7 +153,7 @@ jobs:
           tool: just
 
       # Reclaim preinstalled toolchains in the background while BuildStream
-      # assembles the image; wait for completion before export/chunkify.
+      # assembles the image; wait for completion before checkout and packaging.
       - name: Free disk space (async)
         run: |
           nohup sudo bash -c '
@@ -165,11 +167,8 @@ jobs:
           ' </dev/null >/dev/null 2>&1 &
           echo $! > "${RUNNER_TEMP}/disk-cleanup.pid"
 
-      # Assemble the unsigned image (on PRs) or the shared base (on main, where
-      # the signing pass below builds the signed boot layer and oci/mercury.bst).
-      # Slices already pushed every reusable package artifact to GHCR; keep
-      # cache-push off here so we don't upload ~16 GB of ephemeral oci/*
-      # assembly layers (~4.5 min saved per build).
+      # Assemble the unsigned image on PRs, or the shared base on main (the
+      # signing pass below adds the signed boot layer).
       - name: Build image
         id: bst
         uses: ./.github/actions/bst-build
@@ -196,6 +195,24 @@ jobs:
           fi
           exit 1
 
+      # Mirror the runtime closure (not build-time deps or composed oci/*
+      # layers) into GHCR before any signing key is staged, so future runs
+      # pull from GHCR instead of gbm.gnome.org.
+      - name: Mirror runtime cache
+        continue-on-error: true
+        env:
+          CACHE_PUSH: '1'
+          UPSTREAMS: ''
+          REGISTRY_USER: ${{ github.actor }}
+          REGISTRY_TOKEN: ${{ github.token }}
+          CACHE_SOURCE: https://github.com/${{ github.repository }}
+          CACHE_PROXY_STORE: ${{ runner.temp }}/cache-proxy
+          BST_FLAGS: --no-interactive --config /src/buildstream-ci.conf
+        run: |
+          trap 'just cache-proxy stop' EXIT
+          just cache-proxy start
+          just bst artifact push --deps run --artifact-remote http://127.0.0.1:50051 oci/layers/mercury-stack.bst
+
       # Read-only cache pass for Secure Boot signing: the signing key is staged
       # locally, so nothing built here may leave the runner. Most artifacts are
       # already in ~/.cache/buildstream from the step above.
@@ -208,15 +225,7 @@ jobs:
           CACHE_PROXY_STORE: ${{ runner.temp }}/cache-proxy
         run: just cache-proxy start
 
-      - name: Generate BST config (read-only)
-        if: env.SIGN == 'true'
-        uses: ./.github/actions/generate-bst-ci-config
-        with:
-          cache-push: 'false'
-
-      # OWNER TODO: create repo secret MERCURY_SECURE_BOOT_KEY containing the
-      # PEM private key from `just secure-boot-keygen`. Without it the
-      # main-branch publish fails closed here.
+      # Reuse the image build's read-only buildstream-ci.conf.
       - name: Write Secure Boot key
         if: env.SIGN == 'true'
         env:
@@ -229,13 +238,7 @@ jobs:
           umask 077
           printf '%s\n' "$MERCURY_SECURE_BOOT_KEY" > files/boot-keys/private/secure-boot.key
 
-      - name: Sign Secure Boot chain
-        if: env.SIGN == 'true'
-        env:
-          BST_FLAGS: --no-interactive --config /src/buildstream-ci.conf
-          BUILD_SECURE_BOOT_SIGNING: 'true'
-        run: just bst build boot/secure-boot.bst kernel/signed-modules.bst
-
+      # BuildStream schedules the signed EFI chain and modules via oci/mercury.bst.
       - name: Build signed image
         if: env.SIGN == 'true'
         env:
@@ -244,6 +247,7 @@ jobs:
         run: just bst build oci/mercury.bst
 
       - name: Wait for disk cleanup
+        timeout-minutes: 5
         run: |
           if [ -f "${RUNNER_TEMP}/disk-cleanup.pid" ]; then
             pid=$(cat "${RUNNER_TEMP}/disk-cleanup.pid")
@@ -251,84 +255,64 @@ jobs:
           fi
           df -h /
 
-      # KVM is available on hosted runners. Start installing VM tooling in the
-      # background so it overlaps with export, cache cleanup, and chunkify.
-      # Main runs unified install-test (QEMU + OVMF only); PRs run fast
-      # ephemeral boot-test (which also needs virtiofsd + pinned bcvk).
-      - name: Install VM tooling (async)
-        env:
-          BCVK_VERSION: v0.22.0
-          BCVK_SHA256: eb72198c0d36fab75bfcadbb6794a87afa6f496a4da6b1b34d27728243fa6474
-        run: |
-          nohup bash -c '
-            set -euo pipefail
-            if [ "${SIGN:-false}" = "true" ]; then
-              pkgs=(qemu-system-x86 ovmf busybox-static cpio dosfstools mtools python3-venv)
-            else
-              pkgs=(qemu-system-x86 virtiofsd ovmf)
-            fi
-            for i in 1 2 3; do
-              sudo apt-get update && sudo apt-get install -y "${pkgs[@]}" && break
-              [ "$i" = 3 ] && exit 1 || sleep 10
-            done
-            if [ "${SIGN:-false}" != "true" ]; then
-              tarball="${RUNNER_TEMP}/bcvk.tar.gz"
-              curl -fsSL --retry 3 -o "$tarball" \
-                "https://github.com/bootc-dev/bcvk/releases/download/${BCVK_VERSION}/bcvk-x86_64-unknown-linux-gnu.tar.gz"
-              echo "${BCVK_SHA256}  ${tarball}" | sha256sum -c -
-              tar -xzf "$tarball" -C "${RUNNER_TEMP}"
-              sudo install -m755 "${RUNNER_TEMP}/bcvk-x86_64-unknown-linux-gnu" /usr/local/bin/bcvk
-              bcvk --version
-              # bcvk entrypoint bind-mounts /run inside its container. Ubuntu
-              # confines podman containers with AppArmor containers-default
-              # profile, whose silent `deny mount` makes that fail with EACCES.
-              sudo mkdir -p /etc/containers/containers.conf.d
-              printf "[containers]\napparmor_profile = \"unconfined\"\n" \
-                | sudo tee /etc/containers/containers.conf.d/50-bcvk-apparmor.conf
-            fi
-            touch "${RUNNER_TEMP}/vm-tooling.ok"
-          ' </dev/null >"${RUNNER_TEMP}/vm-tooling.log" 2>&1 &
-          echo $! > "${RUNNER_TEMP}/vm-tooling.pid"
-
-      # Export directly from the local BuildStream CAS populated above (no
-      # localhost proxy needed). Keep the Secure Boot key present until export
-      # finishes: it is a local BST source, so removing it earlier changes
-      # oci/mercury.bst's cache key and causes `bst artifact checkout` to miss.
-      - name: Export OCI image
+      # Export from the local CAS. Keep the Secure Boot key present until
+      # checkout finishes: it is a local BST source, so deleting it earlier
+      # changes oci/mercury.bst's cache key and causes checkout to miss.
+      - name: Check out rootfs
+        id: checkout-rootfs
         env:
           BST_FLAGS: --no-interactive
-          BUILD_IMAGE_NAME: ${{ env.IMAGE_NAME }}
           BUILD_SECURE_BOOT_SIGNING: ${{ env.SIGN }}
-          OCI_IMAGE_REVISION: ${{ github.sha }}
-        run: just export
+        run: |
+          scratch=$(mktemp -d .build-out.XXXXXXXX)
+          echo "scratch=$scratch" >> "$GITHUB_OUTPUT"
+          echo "MERCURY_ROOTFS=$PWD/$scratch/unpacked" >> "$GITHUB_ENV"
+          echo "MERCURY_OCI=$PWD/$scratch/output/image" >> "$GITHUB_ENV"
+          sudo podman pull --quiet --retry 2 --retry-delay 10s "$(just --evaluate chunkah_image)" >/dev/null &
+          pull_chunkah=$!
+          just bst artifact checkout oci/mercury.bst --directory "/src/$scratch/bundle"
+          wait "$pull_chunkah"
 
       - name: Remove Secure Boot key
         if: always() && env.SIGN == 'true'
         run: rm -f files/boot-keys/private/secure-boot.key
 
-      - name: Clear BuildStream cache
+      # Reclaim the CAS while Chunkah packs; wait before install-test allocates both 30 GiB disks.
+      - name: Pack, verify, and lint image
+        timeout-minutes: 30
+        env:
+          BUILD_IMAGE_NAME: ${{ env.IMAGE_NAME }}
+          CHUNKAH_MAX_LAYERS: "120"
+          OCI_IMAGE_REVISION: ${{ github.sha }}
+          SCRATCH: ${{ steps.checkout-rootfs.outputs.scratch }}
+          # renovate: datasource=pypi depName=virt-firmware
+          VIRT_FIRMWARE_VERSION: "26.12"
         run: |
           just cache-proxy stop
-          sudo rm -rf "${HOME}/.cache/buildstream" &
-          sudo rm -rf "${RUNNER_TEMP}/cache-proxy" &
-          wait
-
-      - name: Chunkify and lint image
-        run: |
-          just chunkify "localhost/${IMAGE_NAME}:latest"
-          BUILD_IMAGE_NAME="${IMAGE_NAME}" just lint
-
-      - name: Wait for VM tooling
-        run: |
-          if [ -f "${RUNNER_TEMP}/vm-tooling.pid" ]; then
-            pid=$(cat "${RUNNER_TEMP}/vm-tooling.pid")
-            while kill -0 "$pid" 2>/dev/null; do sleep 1; done
-          fi
-          if [ ! -f "${RUNNER_TEMP}/vm-tooling.ok" ]; then
-            echo "::error::Async VM tooling installation failed:"
-            cat "${RUNNER_TEMP}/vm-tooling.log" || true
+          sudo rm -rf "${HOME}/.cache/buildstream" "${RUNNER_TEMP}/cache-proxy" &
+          cleanup=$!
+          tooling_log="${RUNNER_TEMP}/vm-tooling.log"
+          bash scripts/vm/setup-ci.sh >"$tooling_log" 2>&1 &
+          tooling=$!
+          just pack-checked-out "$SCRATCH"
+          if ! wait "$tooling"; then
+            echo "::error::VM tooling installation failed:"
+            cat "$tooling_log" || true
             exit 1
           fi
+          sudo rm -rf -- "$SCRATCH/bundle/rootfs"
+          set -o pipefail
+          sudo skopeo inspect --config "oci:$MERCURY_OCI:latest" |
+            jq -e --arg revision "$GITHUB_SHA" --argjson max_layers "$CHUNKAH_MAX_LAYERS" '
+              .architecture == "amd64" and .os == "linux" and
+              .config.Labels["containers.bootc"] == "1" and
+              .config.Labels["org.opencontainers.image.revision"] == $revision and
+              (.rootfs.diff_ids | length | . > 0 and . <= $max_layers)'
+          echo "==> Unpacking OCI image..."
+          sudo umoci raw unpack --image "$MERCURY_OCI:latest" "$MERCURY_ROOTFS"
+          sudo python3 -I scripts/image_rootfs.py verify "$MERCURY_ROOTFS" "$SCRATCH/bundle/metadata.jsonl"
+          just lint
+          wait "$cleanup"
 
       # PR builds run the fast ephemeral boot-test (~1.5m). Main/dispatch runs
       # the unified install-test below, which exercises real unencrypted + LUKS2
@@ -339,25 +323,25 @@ jobs:
         env:
           BOOT_TEST_TIMEOUT: "360"
           BOOT_TEST_LOG_DIR: logs/boot-test
-        run: just boot-test
-
-      - name: Verify Secure Boot trust and rejection (main)
-        if: env.SIGN == 'true'
-        timeout-minutes: 5
         run: |
-          python3 -m venv "${RUNNER_TEMP}/firmware"
-          source "${RUNNER_TEMP}/firmware/bin/activate"
-          python -m pip install virt-firmware==26.12
-          ROOTFUL=1 bash scripts/secure_boot_test.sh "localhost/${IMAGE_NAME}:latest"
+          mkdir -p "$BOOT_TEST_LOG_DIR"
+          sudo bash scripts/vm/boot-rootfs.sh "$MERCURY_ROOTFS" "$PWD/$BOOT_TEST_LOG_DIR" "$BOOT_TEST_TIMEOUT"
 
-      - name: Install-test image (main)
+      # Run Secure Boot and install tests concurrently on separate disks and
+      # firmware; both must pass before publishing.
+      - name: Test Secure Boot and install (main)
         if: env.SIGN == 'true'
+        timeout-minutes: 40
         env:
           INSTALL_TEST_TIMEOUT: "600"
         run: |
-          just install-test
+          PATH="${RUNNER_TEMP}/firmware/bin:$PATH" ROOTFUL=1 timeout 5m bash scripts/secure_boot_test.sh "$MERCURY_ROOTFS" &
+          probe=$!
+          status=0
+          just install-test || { status=$?; echo "::error::Installation test failed ($status)"; }
+          wait "$probe" || { status=$?; echo "::error::Secure Boot probe failed ($status)"; }
           rm -f install-test.raw
-        timeout-minutes: 40
+          exit "$status"
 
       - name: Upload boot-test logs
         if: failure()
@@ -377,7 +361,7 @@ jobs:
           GH_ACTOR: ${{ github.actor }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          echo "$GH_TOKEN" | sudo podman login ghcr.io --username "$GH_ACTOR" --password-stdin
+          echo "$GH_TOKEN" | sudo skopeo login ghcr.io --username "$GH_ACTOR" --password-stdin
           mkdir -p ~/.docker
           echo "$GH_TOKEN" | podman login ghcr.io --username "$GH_ACTOR" --password-stdin \
             --compat-auth-file ~/.docker/config.json
@@ -390,11 +374,10 @@ jobs:
           SHA: ${{ github.sha }}
         run: |
           set -euo pipefail
-          sudo podman tag "localhost/${IMAGE_NAME}:latest" "${IMAGE}:${SHA}"
           ok=false
           for attempt in 1 2 3; do
-            if sudo podman push --compression-format=zstd \
-              --digestfile "${RUNNER_TEMP}/digest.txt" "${IMAGE}:${SHA}"; then ok=true; break; fi
+            if sudo skopeo copy --format oci --dest-compress-format zstd --dest-force-compress-format \
+              --digestfile "${RUNNER_TEMP}/digest.txt" "oci:$MERCURY_OCI:latest" "docker://${IMAGE}:${SHA}"; then ok=true; break; fi
             echo "push attempt ${attempt} failed"; sleep 5
           done
           $ok || { echo "::error::push failed for ${IMAGE}:${SHA}"; exit 1; }
@@ -479,3 +462,11 @@ jobs:
           path: mercury.spdx.json
           retention-days: 90
           if-no-files-found: ignore
+
+      - name: Clean up scratch directory
+        if: always() && steps.checkout-rootfs.outputs.scratch != ''
+        env:
+          SCRATCH: ${{ steps.checkout-rootfs.outputs.scratch }}
+        run: |
+          [[ "$SCRATCH" =~ ^\.build-out\.[a-zA-Z0-9]+$ ]]
+          sudo rm -rf --one-file-system -- "$SCRATCH"

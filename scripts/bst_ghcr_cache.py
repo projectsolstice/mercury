@@ -394,6 +394,9 @@ class PackCache:
         start = time.monotonic()
         manifest = self.registry.get_manifest(tag)
         ann = manifest.get("annotations", {})
+        kind, root = ann["org.mercury.bst.kind"], ann["org.mercury.bst.root"]
+        if self.blobs.has(parse_digest(root)):
+            return kind, root
         layer = manifest["layers"][0]
         fd, pack = tempfile.mkstemp(dir=self.blobs.tmp, suffix=".tar.zst")
         os.close(fd)
@@ -425,7 +428,7 @@ class PackCache:
             layer["size"] / 1e6,
             time.monotonic() - start,
         )
-        return ann["org.mercury.bst.kind"], ann["org.mercury.bst.root"]
+        return kind, root
 
     def push(self, uris: list[str], kind: str, root: re_pb2.Digest, blobs: list, dirs: list) -> None:
         if not self.push_enabled:
