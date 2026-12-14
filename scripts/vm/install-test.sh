@@ -145,7 +145,12 @@ stage_verify_unit() {
             install -m 0755 /run/mercury-install-verify.sh "$deploy/etc/mercury-install-verify.sh"
             install -m 0644 /run/mercury-install-verify.service "$deploy/etc/systemd/system/mercury-install-verify.service"
             ln -sf ../mercury-install-verify.service "$deploy/etc/systemd/system/graphical.target.wants/mercury-install-verify.service"
-            [[ $EXPECT_SB == 1 ]] && : >"$deploy/etc/mercury-expect-secure-boot"
+            if [[ $EXPECT_SB == 1 ]]; then
+                : >"$deploy/etc/mercury-expect-secure-boot"
+                install -D -m 0644 /usr/lib/shim/shimx64.efi "$sysroot/boot/efi/EFI/BOOT/BOOTX64.EFI"
+                install -D -m 0644 /usr/lib/shim/mmx64.efi "$sysroot/boot/efi/EFI/BOOT/mmx64.efi"
+                install -D -m 0644 /usr/lib/systemd/boot/efi/systemd-bootx64.efi.signed "$sysroot/boot/efi/EFI/BOOT/grubx64.efi"
+            fi
             [[ $EXPECT_LUKS == 1 ]] && : >"$deploy/etc/mercury-expect-luks"
             [[ $EXPECT_TPM_ENROLL == 1 ]] && : >"$deploy/etc/mercury-enroll-tpm2-test"
             # Keep agetty from hanging up or resetting the verifier tty at login.
