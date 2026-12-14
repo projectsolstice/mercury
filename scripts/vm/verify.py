@@ -135,16 +135,15 @@ def build_checks(ephemeral: bool = False) -> list[tuple[str, object]]:
         enroll = Path("/etc/mercury-enroll-tpm2-test").is_file()
         expect_tpm = Path("/etc/mercury-expect-tpm2-unlock").is_file()
         if enroll or expect_tpm:
+            checks.append(("tpm2-pcr-signature", lambda: _assert_nonempty("/run/systemd/tpm2-pcr-signature.json")))
             if enroll:
                 checks.extend([
                     ("tpm2-device", lambda: _assert_char("/dev/tpmrm0")),
                     ("tpm2-pcr-pubkey", lambda: _assert_nonempty("/usr/lib/systemd/tpm2-pcr-public-key.pem")),
-                    ("tpm2-pcr-signature", lambda: _assert_nonempty("/run/systemd/tpm2-pcr-signature.json")),
                     ("tpm2-pcr11-enroll", lambda: _check_tpm2_enroll(_find_luks_dev())),
                 ])
             else:
                 checks.extend([
-                    ("tpm2-pcr-signature", lambda: _assert_nonempty("/run/systemd/tpm2-pcr-signature.json")),
                     ("luks-tpm2-token", lambda: _check_luks_tpm2_token(_find_luks_dev())),
                     ("tpm2-userspace-unseal-blocked", lambda: _check_userspace_unseal_blocked(_find_luks_dev())),
                 ])
