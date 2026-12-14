@@ -24,7 +24,20 @@ verify_guest() {
     check plymouth-theme 'test -r /usr/share/plymouth/themes/spinner/spinner.plymouth -a -r /usr/share/plymouth/themes/spinner/watermark.png'
     check core-apps 'command -v nautilus gnome-disks baobab gnome-text-editor'
     if [[ $runner == local_command && ${2:-} != --ephemeral ]]; then
-        check boot-kargs 'grep -qw quiet /proc/cmdline && grep -qw splash /proc/cmdline && grep -qw loglevel=3 /proc/cmdline && grep -qw rd.udev.log_level=3 /proc/cmdline'
+        check boot-kargs 'grep -qw quiet /proc/cmdline && grep -qw splash /proc/cmdline && grep -qw loglevel=3 /proc/cmdline && grep -qw rd.udev.log_level=3 /proc/cmdline && grep -qw systemd.firstboot=no /proc/cmdline && grep -qw rd.luks.options=discard /proc/cmdline'
+        check composefs-cmdline 'grep -qE "(^| )composefs(\.digest)?=" /proc/cmdline'
+        check oobe-active 'test -f /run/mercury/oobe-active'
+        check fs-verity-clean '! dmesg | grep -q "fs-verity.*FILE CORRUPTED"'
+        if [[ -f /usr/lib/bootc/kargs.d/20-lockdown.toml ]]; then
+            check lockdown-cmdline 'grep -qw lockdown=integrity /proc/cmdline'
+            check lockdown-active 'grep -Fq "[integrity]" /sys/kernel/security/lockdown'
+        fi
+        if [[ -f /etc/mercury-expect-secure-boot ]]; then
+            check secure-boot-active 'od -An -tx1 /sys/firmware/efi/efivars/SecureBoot-* | tr -d " \n" | grep -q "01$"'
+        fi
+        if [[ -f /etc/mercury-expect-luks ]]; then
+            check luks-root-active 'test -b /dev/mapper/root'
+        fi
     fi
     check bootc 'bootc status'
     check zram 'test -e /sys/block/zram0'

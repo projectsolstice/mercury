@@ -17,6 +17,11 @@ try:
 except ImportError:
     zstd = None
 
+try:
+    from scripts.uki_pe import extract_section, find_ukis
+except ImportError:
+    from uki_pe import extract_section, find_ukis
+
 DEFAULT_IMAGE = "localhost/mercury:latest"
 DEFAULT_LABEL = "MERCURY_LIVE"
 DEFAULT_TOOLS_IMAGE = "localhost/mercury-iso-tools:latest"
@@ -137,7 +142,20 @@ def render_loader_configs():
     }
 
 
-def kernel_files(root):
+def kernel_files(root, scratch=None):
+    ukis = find_ukis(root)
+    if len(ukis) > 1:
+        raise ValueError(f"Expected one UKI under {root / 'boot/EFI/Linux'}, found {len(ukis)}")
+    if len(ukis) == 1:
+        if scratch is None:
+            raise ValueError("Extracting kernel files from a UKI requires a scratch directory")
+        out_dir = scratch / "uki-kernel"
+        out_dir.mkdir(parents=True, exist_ok=True)
+        vmlinuz = out_dir / "vmlinuz"
+        initrd = out_dir / "initramfs.img"
+        vmlinuz.write_bytes(extract_section(ukis[0], ".linux"))
+        initrd.write_bytes(extract_section(ukis[0], ".initrd"))
+        return {"EFI/mercury/vmlinuz": vmlinuz, "EFI/mercury/initramfs.img": initrd}
     modules = root / "usr/lib/modules"
     kernels = sorted(p for p in modules.glob("*") if p.is_dir())
     if len(kernels) != 1:
@@ -280,7 +298,7 @@ def export_oci_dir(image, oci_dir):
 def _pack_root(root, scratch, iso_root, *, label, compression_level, mkfs, after_efi=None):
     live_os = iso_root / "LiveOS"
     live_os.mkdir(parents=True, exist_ok=True)
-    boot_files = kernel_files(root) | select_efi_bootloaders(root)
+    boot_files = kernel_files(root, scratch) | select_efi_bootloaders(root)
     overlay = scratch / "live-overlay.img"
     overlay.write_bytes(build_live_overlay_cpio(label))
     boot_files["EFI/mercury/live-overlay.img"] = overlay

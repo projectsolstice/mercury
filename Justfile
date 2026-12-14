@@ -130,6 +130,10 @@ export:
 pack-checked-out scratch:
     @bash scripts/export.sh --checked-out {{quote(scratch)}}
 
+[private]
+verify-uki rootfs:
+    @bash scripts/export.sh --verify-uki {{quote(rootfs)}}
+
 [group('build')]
 [doc('Remove generated build and test artifacts')]
 clean:
@@ -216,6 +220,9 @@ lint:
     fail() { echo "FAIL: $1" >&2; STATUS=1; }
     [[ -e /usr/lib/composefs/setup-root-conf.toml ]] || fail "missing composefs setup-root-conf.toml"
     for f in /usr/lib/ostree/prepare-root.conf /etc/ostree/prepare-root.conf; do [[ ! -e $f ]] || fail "$f selects ostree"; done
+    ukis=(/boot/EFI/Linux/*.efi)
+    [[ ${#ukis[@]} -eq 1 && -s ${ukis[0]} ]] || fail "expected one UKI under /boot/EFI/Linux"
+    for f in /usr/lib/modules/*/vmlinuz /usr/lib/modules/*/initramfs.img; do [[ ! -e $f ]] || fail "unsplit kernel file remains: $f"; done
     [[ -f "$SD/system/mercury-zram.service" && -x /usr/libexec/mercury/zram-setup && -L "$SD/system/swap.target.wants/mercury-zram.service" ]] || fail "zram misconfigured"
     [[ ! -e "$SD/system-generators/zswap-generator" && ! -e /usr/lib/zswap-generator && ! -e /usr/lib/sysctl.d/50-zswap.conf ]] || fail "GNOME OS zswap still shipped"
     for u in systemd-oomd.service systemd-oomd.socket; do [[ -f "$SD/system/$u" ]] || fail "$u missing"; done

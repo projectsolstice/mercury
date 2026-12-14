@@ -320,7 +320,16 @@ exit 0
         )
         kargs = kargs_cfg.get("kargs")
         self.assertEqual(
-            kargs, ["quiet", "splash", "loglevel=3", "rd.udev.log_level=3", "nmi_watchdog=0"]
+            kargs,
+            [
+                "quiet",
+                "splash",
+                "loglevel=3",
+                "rd.udev.log_level=3",
+                "nmi_watchdog=0",
+                "systemd.firstboot=no",
+                "rd.luks.options=discard",
+            ],
         )
         self.assertLess(kargs.index("quiet"), kargs.index("loglevel=3"))
 

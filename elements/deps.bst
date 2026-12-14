@@ -10,6 +10,7 @@ depends:
   # the boot layer (oci/layers/boot-stack.bst) run them but cannot carry them.
   - boot/efibootmgr.bst
   - gnome-build-meta.bst:freedesktop-sdk-extra.bst:components/mokutil.bst
+  - gnome-build-meta.bst:core-deps/systemd-ukify.bst
 
   # ── system ───────────────────────────────────────────────────────────
   - system/uutils-coreutils.bst

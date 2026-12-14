@@ -1,6 +1,6 @@
 # 0001: Sealed UKI boot on the composefs backend
 
-Status: accepted (step 1 in progress)
+Status: accepted (step 1 done, step 2 in progress)
 
 ## Context
 
