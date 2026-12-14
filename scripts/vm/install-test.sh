@@ -207,9 +207,11 @@ if [[ $part_type != "4f68bce3-e8cd-4db1-96e7-fbcaf984b709" ]]; then
 fi
 esp_mnt=$(mktemp -d)
 $SUDO_CMD mount -o ro "${lo_luks}p1" "$esp_mnt"
-if ! $SUDO_CMD grep -rqs "^efi /EFI/Linux/bootc/" "$esp_mnt/loader/entries"; then
+esp_uki=$($SUDO_CMD find "$esp_mnt/EFI/Linux" -maxdepth 2 -type f -name '*.efi' ! -name '*.addon.efi' 2>/dev/null | head -n1 || true)
+if [[ -z $esp_uki ]]; then
+    echo "FAIL: LUKS2 install did not install a UKI under ESP/EFI/Linux" >&2
+    $SUDO_CMD find "$esp_mnt" -maxdepth 4 >&2 || true
     $SUDO_CMD umount "$esp_mnt"; rmdir "$esp_mnt"
-    echo "FAIL: LUKS2 install did not install a UKI BLS entry on the ESP" >&2
     exit 1
 fi
 $SUDO_CMD umount "$esp_mnt"; rmdir "$esp_mnt"

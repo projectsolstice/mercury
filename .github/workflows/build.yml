@@ -279,6 +279,14 @@ jobs:
           just bst artifact checkout oci/mercury.bst --directory "/src/$scratch/bundle"
           wait "$pull_chunkah"
 
+      - name: Write PCR signing key
+        if: env.SIGN == 'true'
+        env:
+          MERCURY_PCR_SIGNING_KEY: ${{ secrets.MERCURY_PCR_SIGNING_KEY }}
+        run: |
+          umask 077
+          printf '%s\n' "$MERCURY_PCR_SIGNING_KEY" > files/boot-keys/private/tpm2-pcr-private-key.pem
+
       # Reclaim the CAS while Chunkah packs; wait before install-test allocates both 30 GiB disks.
       # The Secure Boot and PCR signing keys stay staged through pack-checked-out so ukify can
       # sign the UKI and PCR 11 policy, and are deleted immediately afterward (with an if: always() backstop below).
@@ -288,7 +296,6 @@ jobs:
           BUILD_IMAGE_NAME: ${{ env.IMAGE_NAME }}
           BUILD_SECURE_BOOT_SIGNING: ${{ env.SIGN }}
           CHUNKAH_MAX_LAYERS: "120"
-          MERCURY_PCR_SIGNING_KEY: ${{ secrets.MERCURY_PCR_SIGNING_KEY }}
           OCI_IMAGE_REVISION: ${{ github.sha }}
           SCRATCH: ${{ steps.checkout-rootfs.outputs.scratch }}
           # renovate: datasource=pypi depName=virt-firmware
@@ -300,9 +307,6 @@ jobs:
           tooling_log="${RUNNER_TEMP}/vm-tooling.log"
           bash scripts/vm/setup-ci.sh >"$tooling_log" 2>&1 &
           tooling=$!
-          if [ "$SIGN" = true ]; then
-            (umask 077 && printf '%s\n' "$MERCURY_PCR_SIGNING_KEY" > files/boot-keys/private/tpm2-pcr-private-key.pem)
-          fi
           just pack-checked-out "$SCRATCH"
           rm -f files/boot-keys/private/secure-boot.key files/boot-keys/private/tpm2-pcr-private-key.pem
           if ! wait "$tooling"; then

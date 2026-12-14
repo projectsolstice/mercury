@@ -38,6 +38,7 @@ Renovate tracks `virt-firmware` in `build.yml` and `chunkah` in `Justfile`. PR b
 | Name | Where | Purpose |
 |---|---|---|
 | `MERCURY_SECURE_BOOT_KEY` (secret) | `build.yml` | Secure Boot PEM private key (`main` only; removed in `if: always()`) |
+| `MERCURY_PCR_SIGNING_KEY` (secret) | `build.yml` | TPM2 PCR 11 RSA-2048 PEM private key (`main` only, staged only for `ukify`; removed in `if: always()`) |
 | `CACHE_CLEANUP_TOKEN` (secret) | `prune-bst-cache.yml` | Classic PAT with package read/delete |
 | `UPDATES_APP_CLIENT_ID` / `UPDATES_APP_PRIVATE_KEY` | `update-*.yml` | Org GitHub App for opening/merging update PRs |
 | `UPDATES_SKIP` (repo var) | `update-sources.yml` | Space-separated elements to hold back |

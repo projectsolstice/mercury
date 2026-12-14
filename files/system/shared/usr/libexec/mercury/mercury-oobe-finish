@@ -92,10 +92,18 @@ def enroll_tpm2(
     return luks_devs
 
 
-def enroll_secure_boot(helper: Path = SECURE_BOOT_HELPER, runner=subprocess.run) -> bool:
+def enroll_secure_boot(
+    helper: Path = SECURE_BOOT_HELPER,
+    runner=subprocess.run,
+    passphrase: bytes | None = None,
+) -> bool:
     if not helper.is_file():
         raise OobeFinishError(f"Secure Boot helper not found at {helper}")
-    _run_checked([str(helper), "enroll", "--yes"], runner=runner)
+    env = None
+    if passphrase is not None:
+        env = os.environ.copy()
+        env["PASSWORD"] = passphrase.decode("utf-8")
+    _run_checked([str(helper), "enroll", "--yes"], runner=runner, env=env)
     return True
 
 
@@ -148,7 +156,11 @@ def finish_oobe(
         if enroll_tpm
         else []
     )
-    sb_enrolled = enroll_secure_boot(helper=sb_helper, runner=runner) if enroll_sb else False
+    sb_enrolled = (
+        enroll_secure_boot(helper=sb_helper, runner=runner, passphrase=passphrase if enroll_tpm else None)
+        if enroll_sb
+        else False
+    )
 
     complete_marker = state_dir / "oobe-complete"
     _atomic_write_marker(complete_marker)
