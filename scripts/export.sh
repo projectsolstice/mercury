@@ -1,6 +1,12 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+resolve_boot_key_file() {
+    local override="$PWD/files/boot-keys/private/$1"
+    local fallback="$PWD/files/boot-keys/$2"
+    [[ -s $override ]] && printf '%s\n' "$override" || printf '%s\n' "$fallback"
+}
+
 verify_uki_digest() {
     local unpacked=$1
     local uki
@@ -45,8 +51,8 @@ verify_uki_digest() {
             echo "FAIL: signed UKI is missing lockdown=integrity in .cmdline" >&2
             exit 1
         fi
-        local pcrpkey expected_pcrpkey pcrsig pcr_pub_path="$PWD/files/boot-keys/pcr/tpm2-pcr-public-key.pem"
-        [[ -s "$PWD/files/boot-keys/private/tpm2-pcr-public-key.pem" ]] && pcr_pub_path="$PWD/files/boot-keys/private/tpm2-pcr-public-key.pem"
+        local pcrpkey expected_pcrpkey pcrsig pcr_pub_path
+        pcr_pub_path=$(resolve_boot_key_file tpm2-pcr-public-key.pem pcr/tpm2-pcr-public-key.pem)
         expected_pcrpkey=$(< "$pcr_pub_path")
         pcrpkey=$($SUDO_CMD python3 -I scripts/uki_pe.py "$uki" .pcrpkey --text)
         if [[ ${pcrpkey//$'\r'/} != "${expected_pcrpkey//$'\r'/}" ]]; then
@@ -127,11 +133,10 @@ build_uki() {
     local uki_out="$work/uki-out"
     local signing=${secure_boot_signing:-false}
     local key="$PWD/files/boot-keys/private/secure-boot.key"
-    local cert="$PWD/files/boot-keys/modules/linux-module-cert.crt"
-    [[ -s "$PWD/files/boot-keys/private/secure-boot.crt" ]] && cert="$PWD/files/boot-keys/private/secure-boot.crt"
+    local cert pcr_pub
+    cert=$(resolve_boot_key_file secure-boot.crt modules/linux-module-cert.crt)
     local pcr_key="$PWD/files/boot-keys/private/tpm2-pcr-private-key.pem"
-    local pcr_pub="$PWD/files/boot-keys/pcr/tpm2-pcr-public-key.pem"
-    [[ -s "$PWD/files/boot-keys/private/tpm2-pcr-public-key.pem" ]] && pcr_pub="$PWD/files/boot-keys/private/tpm2-pcr-public-key.pem"
+    pcr_pub=$(resolve_boot_key_file tpm2-pcr-public-key.pem pcr/tpm2-pcr-public-key.pem)
     local secret_mounts=()
     if [[ $signing == true ]]; then
         if [[ ! -s $key || ! -s $cert || ! -s $pcr_key || ! -s $pcr_pub ]]; then

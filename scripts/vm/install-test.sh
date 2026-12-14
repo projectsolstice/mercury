@@ -72,6 +72,9 @@ if [[ -n $mok_der ]]; then
         if command -v swtpm >/dev/null 2>&1 && $SUDO_CMD test -s "$rootfs_dir/usr/lib/systemd/tpm2-pcr-public-key.pem"; then
             tpm_active=1
             tpm_dir=$(mktemp -d)
+        elif [[ ${REQUIRE_SECURE_BOOT:-0} == 1 ]]; then
+            echo "FAIL: REQUIRE_SECURE_BOOT=1 requires swtpm and /usr/lib/systemd/tpm2-pcr-public-key.pem" >&2
+            exit 1
         fi
     elif [[ ${REQUIRE_SECURE_BOOT:-0} == 1 ]]; then
         echo "FAIL: REQUIRE_SECURE_BOOT=1 but OVMF/virt-fw-vars unavailable" >&2

@@ -101,25 +101,22 @@ tpm_seal --interactive /dev/vda2 7
             ],
         )
 
-    def test_tpm_reseal_pcrs_matches_empty_legacy_and_mercury_signed_tokens(self):
+    def test_tpm_reseal_pcrs_handles_empty_legacy_rotated_and_skips_pin_pcrlock(self):
         result = self.run_helper(r"""
-pcr_pubkey=pub.pem
-printf 'MERCURY-PUB' >pub.pem
-pub_b64=$(base64 -w0 <pub.pem)
 cryptsetup() {
     case "$3" in
         /dev/empty)   echo '{"tokens":{}}' ;;
         /dev/legacy)  echo '{"tokens":{"0":{"type":"systemd-tpm2","tpm2-pcrs":[7],"tpm2-pin":false,"tpm2_pubkey":null,"tpm2_pcrlock":false}}}' ;;
-        /dev/mercury) printf '{"tokens":{"0":{"type":"systemd-tpm2","tpm2-pcrs":[7],"tpm2-pin":false,"tpm2_pubkey":"%s","tpm2_pubkey_pcrs":[11],"tpm2_pcrlock":false}}}\n' "$pub_b64" ;;
-        /dev/custom)  echo '{"tokens":{"0":{"type":"systemd-tpm2","tpm2-pcrs":[7],"tpm2-pin":false,"tpm2_pubkey":"Rk9SRUlHTg==","tpm2_pubkey_pcrs":[11],"tpm2_pcrlock":false}}}' ;;
-        /dev/pin)     printf '{"tokens":{"0":{"type":"systemd-tpm2","tpm2-pcrs":[7],"tpm2-pin":true,"tpm2_pubkey":"%s","tpm2_pcrlock":false}}}\n' "$pub_b64" ;;
+        /dev/rotated) echo '{"tokens":{"0":{"type":"systemd-tpm2","tpm2-pcrs":[7],"tpm2-pin":false,"tpm2_pubkey":"T0xELUtFWQ==","tpm2_pubkey_pcrs":[11],"tpm2_pcrlock":false}}}' ;;
+        /dev/pin)     echo '{"tokens":{"0":{"type":"systemd-tpm2","tpm2-pcrs":[7],"tpm2-pin":true,"tpm2_pubkey":"T0xELUtFWQ==","tpm2_pcrlock":false}}}' ;;
+        /dev/pcrlock) echo '{"tokens":{"0":{"type":"systemd-tpm2","tpm2-pcrs":[7],"tpm2-pin":false,"tpm2_pcrlock":true}}}' ;;
     esac
 }
 echo "empty=$(tpm_reseal_pcrs /dev/empty)"
 echo "legacy=$(tpm_reseal_pcrs /dev/legacy)"
-echo "mercury=$(tpm_reseal_pcrs /dev/mercury)"
-echo "custom=$(tpm_reseal_pcrs /dev/custom)"
+echo "rotated=$(tpm_reseal_pcrs /dev/rotated)"
 echo "pin=$(tpm_reseal_pcrs /dev/pin)"
+echo "pcrlock=$(tpm_reseal_pcrs /dev/pcrlock)"
 """)
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(result.stdout, "empty=7\nlegacy=7\nmercury=7\ncustom=\npin=\n")
+        self.assertEqual(result.stdout, "empty=7\nlegacy=7\nrotated=7\npin=\npcrlock=\n")

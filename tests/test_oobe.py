@@ -150,6 +150,10 @@ class TestOobeFinish(unittest.TestCase):
 
         def fake_run(cmd, **kwargs):
             calls.append(cmd)
+            if cmd[:2] == ["mokutil", "--sb-state"]:
+                return subprocess.CompletedProcess(cmd, 0, stdout="SecureBoot enabled\n", stderr="")
+            if cmd[:3] == ["mokutil", "--ignore-keyring", "--test-key"]:
+                return subprocess.CompletedProcess(cmd, 0, stdout="already enrolled\n", stderr="")
             if cmd[0] == "lsblk":
                 return subprocess.CompletedProcess(cmd, 0, stdout="/dev/vda1 vfat\n/dev/vda2 crypto_LUKS\n", stderr="")
             if cmd[0] == "systemd-cryptenroll":
@@ -177,17 +181,27 @@ class TestOobeFinish(unittest.TestCase):
         )
         self.assertIn([str(fake_sb), "enroll", "--yes"], calls)
 
-    def test_tpm2_enrollment_fails_closed_without_pcr_pubkey(self) -> None:
+    def test_tpm2_enrollment_fails_closed_without_secure_boot_or_pcr_pubkey(self) -> None:
         fake_tpm = self.root / "tpmrm0"
         fake_tpm.write_text("", encoding="utf-8")
 
-        def fake_run(cmd, **kwargs):
+        def sb_disabled(cmd, **kwargs):
+            return subprocess.CompletedProcess(cmd, 0, stdout="SecureBoot disabled\n", stderr="")
+
+        with self.assertRaisesRegex(oobe_finish.OobeFinishError, "Secure Boot"):
+            oobe_finish.enroll_tpm2(passphrase=b"pw", runner=sb_disabled, tpm_path=fake_tpm)
+
+        def sb_enabled(cmd, **kwargs):
+            if cmd[:2] == ["mokutil", "--sb-state"]:
+                return subprocess.CompletedProcess(cmd, 0, stdout="SecureBoot enabled\n", stderr="")
+            if cmd[:3] == ["mokutil", "--ignore-keyring", "--test-key"]:
+                return subprocess.CompletedProcess(cmd, 0, stdout="already enrolled\n", stderr="")
             return subprocess.CompletedProcess(cmd, 0, stdout="/dev/vda2 crypto_LUKS\n", stderr="")
 
         with self.assertRaises(oobe_finish.OobeFinishError):
             oobe_finish.enroll_tpm2(
                 passphrase=b"pw",
-                runner=fake_run,
+                runner=sb_enabled,
                 tpm_path=fake_tpm,
                 pcr_public_key=self.root / "missing.pem",
             )

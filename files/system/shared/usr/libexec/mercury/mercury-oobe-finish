@@ -16,6 +16,7 @@ DEFAULT_HOMED_DIR = Path("/var/lib/systemd/home")
 DEFAULT_PASSWD = Path("/etc/passwd")
 DEFAULT_HANDOFF_FILE = Path("/etc/mercury/install-handoff.json")
 DEFAULT_TPM2_PCR_PUBLIC_KEY = Path("/usr/lib/systemd/tpm2-pcr-public-key.pem")
+DEFAULT_SECURE_BOOT_CERT = Path("/usr/lib/mercury/secure-boot/mercury-secure-boot.der")
 SECURE_BOOT_HELPER = Path("/usr/libexec/mercury-secure-boot")
 
 
@@ -63,13 +64,28 @@ def _run_checked(cmd: list[str], *, runner=subprocess.run, env: dict[str, str] |
         raise OobeFinishError(f"{cmd[0]} failed: {detail}" if detail else f"{cmd[0]} exited {exc.returncode}") from exc
 
 
+def require_secure_boot_active(
+    *,
+    runner=subprocess.run,
+    cert: Path = DEFAULT_SECURE_BOOT_CERT,
+) -> None:
+    sb = runner(["mokutil", "--sb-state"], check=False, capture_output=True, text=True)
+    if "SecureBoot enabled" not in (sb.stdout or "") + (sb.stderr or ""):
+        raise OobeFinishError("enable Secure Boot before enrolling TPM2 unlock")
+    key = runner(["mokutil", "--ignore-keyring", "--test-key", str(cert)], check=False, capture_output=True, text=True)
+    if "already enrolled" not in (key.stdout or "") + (key.stderr or ""):
+        raise OobeFinishError("enroll Mercury's Secure Boot key before enrolling TPM2 unlock")
+
+
 def enroll_tpm2(
     passphrase: bytes | None,
     pcrs: str = "7",
     runner=subprocess.run,
     tpm_path: Path = Path("/dev/tpmrm0"),
     pcr_public_key: Path = DEFAULT_TPM2_PCR_PUBLIC_KEY,
+    sb_cert: Path = DEFAULT_SECURE_BOOT_CERT,
 ) -> list[str]:
+    require_secure_boot_active(runner=runner, cert=sb_cert)
     if not tpm_path.exists():
         raise OobeFinishError(f"TPM2 device not found at {tpm_path}")
     luks_devs = find_luks_devices(runner=runner)

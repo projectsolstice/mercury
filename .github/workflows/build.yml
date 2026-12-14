@@ -139,8 +139,8 @@ jobs:
     outputs:
       digest: ${{ steps.push.outputs.digest }}
     env:
-      # Secure Boot signing, install-test, and publish steps run only on
-      # main / dispatch, never on PR builds.
+      # Production signing keys and GHCR publish run only on main / dispatch;
+      # PR builds use ephemeral test keys under files/boot-keys/private/ and skip publish.
       SIGN: ${{ github.event_name != 'pull_request' }}
     steps:
       - name: Checkout
