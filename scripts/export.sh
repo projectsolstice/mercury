@@ -72,7 +72,10 @@ echo "==> Restoring rootfs metadata..."
 $SUDO_CMD python3 -I scripts/image_rootfs.py restore "$bundle" "$date_tag"
 
 build_uki() {
-    local rootfs=$1 kernel_dir=$2 uki_out=$3
+    local work=$1
+    local rootfs="$work/bundle/rootfs"
+    local kernel_dir="$work/kernel"
+    local uki_out="$work/uki-out"
     local signing=${secure_boot_signing:-false}
     local key="$PWD/files/boot-keys/private/secure-boot.key"
     local cert="$PWD/files/boot-keys/modules/linux-module-cert.crt"
@@ -88,19 +91,18 @@ build_uki() {
         )
     fi
     echo "==> Building UKI (signed=${signing})..."
+    # Single /work bind mount so bootc split-kernel-and-rootfs can rename() across dirs.
     $SUDO_CMD podman run --rm --privileged --security-opt label=type:unconfined_t \
-        -v "${rootfs}:/target:rw" \
-        -v "${kernel_dir}:/kernel:rw" \
-        -v "${uki_out}:/out:rw" \
+        -v "${work}:/work:rw" \
         "${secret_mounts[@]}" \
         -e "SIGN_UKI=${signing}" \
         --rootfs "${rootfs}:O" \
         bash -euo pipefail -c '
-            bootc container split-kernel-and-rootfs --rootfs /target --output /kernel
-            kvers=(/kernel/*)
-            [[ ${#kvers[@]} -eq 1 && -d ${kvers[0]} ]] || { echo "FATAL: expected one kernel dir in /kernel" >&2; exit 1; }
+            bootc container split-kernel-and-rootfs --rootfs /work/bundle/rootfs --output /work/kernel
+            kvers=(/work/kernel/*)
+            [[ ${#kvers[@]} -eq 1 && -d ${kvers[0]} ]] || { echo "FATAL: expected one kernel dir in /work/kernel" >&2; exit 1; }
             kver=$(basename "${kvers[0]}")
-            ukify_args=(--output "/out/${kver}.efi")
+            ukify_args=(--output "/work/uki-out/${kver}.efi")
             if [[ $SIGN_UKI == true ]]; then
                 epoch=$(date -u -d "$(openssl x509 -in /run/secrets/secure-boot.crt -noout -startdate | cut -d= -f2)" +%s)
                 export SOURCE_DATE_EPOCH="$epoch"
@@ -111,8 +113,8 @@ build_uki() {
                 )
             fi
             bootc container ukify \
-                --rootfs /target \
-                --kernel-dir "/kernel/${kver}" \
+                --rootfs /work/bundle/rootfs \
+                --kernel-dir "/work/kernel/${kver}" \
                 -- "${ukify_args[@]}"
         '
     local ukis=("$uki_out"/*.efi)
@@ -122,7 +124,7 @@ build_uki() {
     $SUDO_CMD rm -rf "$kernel_dir" "$uki_out"
 }
 
-build_uki "$bundle/rootfs" "$PWD/$scratch/kernel" "$PWD/$scratch/uki-out"
+build_uki "$PWD/$scratch"
 echo "==> Labeling rootfs components for Chunkah..."
 $SUDO_CMD python3 -I scripts/image_rootfs.py label "$bundle"
 

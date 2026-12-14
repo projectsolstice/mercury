@@ -58,8 +58,8 @@ class ExportTests(unittest.TestCase):
                             fi
                             local prev="" arg
                             for arg in "$@"; do
-                                if [[ $prev == -v && $arg == *:/out:rw ]]; then
-                                    echo uki >"${arg%:/out:rw}/6.19.0.efi"
+                                if [[ $prev == -v && $arg == *:/work:rw ]]; then
+                                    echo uki >"${arg%:/work:rw}/uki-out/6.19.0.efi"
                                 fi
                                 prev=$arg
                             done ;;
