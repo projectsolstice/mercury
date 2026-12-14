@@ -430,11 +430,9 @@ def install(args, stage):
         stage("install", 50, "Installing the Mercury image")
         bootc = ["bootc", "install", "to-filesystem", "--source-imgref", args.source_imgref,
                  "--target-imgref", args.target_imgref, "--bootloader", "systemd",
-                 "--skip-fetch-check", "--skip-finalize", "--karg", "systemd.firstboot=no"]
+                 "--skip-fetch-check", "--skip-finalize"]
         if args.generic_image:
             bootc.append("--generic-image")
-        if luks_uuid:
-            bootc.extend(("--karg", f"rd.luks.name={luks_uuid}=mercury-root", "--karg", f"rd.luks.options={luks_uuid}=discard"))
         for karg in args.extra_karg:
             bootc.extend(("--karg", karg))
         stopped = threading.Event()

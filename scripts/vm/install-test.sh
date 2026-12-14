@@ -49,8 +49,7 @@ install_disk() {
 
 lo=$($SUDO_CMD losetup -f --show -P "$disk")
 echo "==> Installing $image (unencrypted) to $lo..."
-install_disk "$lo" --extra-karg console=ttyS0 --extra-karg ignore_loglevel \
-    --extra-karg systemd.show_status=true --extra-karg systemd.log_target=console </dev/null
+install_disk "$lo" </dev/null
 $SUDO_CMD losetup -d "$lo"; lo=""
 
 fallocate -l 30G "$luks_disk"
@@ -58,15 +57,20 @@ lo_luks=$($SUDO_CMD losetup -f --show -P "$luks_disk")
 echo "==> Installing $image (LUKS2) to $lo_luks..."
 install_disk "$lo_luks" --encrypt --passphrase-fd 0 <<< 'mercury-test-passphrase'
 $SUDO_CMD podman run --rm --privileged -v /dev:/dev "${target[@]}" cryptsetup isLuks "${lo_luks}p2"
+part_type=$($SUDO_CMD blkid -p -s PART_ENTRY_TYPE -o value "${lo_luks}p2" | tr 'A-F' 'a-f')
+if [[ $part_type != "4f68bce3-e8cd-4db1-96e7-fbcaf984b709" ]]; then
+    echo "FAIL: LUKS2 root partition has unexpected GPT type GUID: $part_type" >&2
+    exit 1
+fi
 esp_mnt=$(mktemp -d)
 $SUDO_CMD mount -o ro "${lo_luks}p1" "$esp_mnt"
-if ! $SUDO_CMD grep -rqs "rd.luks.name=" "$esp_mnt/loader/entries"; then
+if ! $SUDO_CMD grep -rqs "^efi /EFI/Linux/bootc/" "$esp_mnt/loader/entries"; then
     $SUDO_CMD umount "$esp_mnt"; rmdir "$esp_mnt"
-    echo "FAIL: LUKS2 install did not write rd.luks.name= to ESP loader entries" >&2
+    echo "FAIL: LUKS2 install did not install a UKI BLS entry on the ESP" >&2
     exit 1
 fi
 $SUDO_CMD umount "$esp_mnt"; rmdir "$esp_mnt"
-echo "PASS: mercury-install LUKS2 volume and rd.luks.name= BLS entry verified"
+echo "PASS: mercury-install LUKS2 volume, DPS root GUID, and UKI BLS entry verified"
 $SUDO_CMD losetup -d "$lo_luks"; lo_luks=""
 rm -f "$luks_disk"
 
@@ -145,22 +149,4 @@ if grep -aq "MERCURY_INSTALL_VERIFY_FAIL" "$log"; then
     echo "FAIL: runtime verification checks failed on installed image" >&2
     exit 1
 fi
-if ! grep -aq "Queued start job for default target graphical.target" "$log"; then
-    echo "FAIL: the default target is not graphical.target" >&2
-    exit 1
-fi
-if ! grep -m1 "Kernel command line:" "$log" | grep -q "composefs"; then
-    echo "FAIL: booted without a composefs= digest; not the composefs backend" >&2
-    grep -m1 "Kernel command line:" "$log" >&2 || true
-    exit 1
-fi
-if ! grep -aq "mercury-oobe-state: mode=oobe" "$log"; then
-    echo "FAIL: fresh install did not activate OOBE mode" >&2
-    tail -50 "$log" >&2
-    exit 1
-fi
-if grep -a "fs-verity.*FILE CORRUPTED" "$log" >&2; then
-    echo "FAIL: composefs objects failed fs-verity checks" >&2
-    exit 1
-fi
-echo "PASS: installed image boots to graphical.target + OOBE on composefs and passes all runtime checks"
+echo "PASS: installed UKI image boots to graphical.target + OOBE on composefs and passes all runtime checks"

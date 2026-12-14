@@ -1,7 +1,49 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# CI checks out separately so it can delete the Secure Boot key before packing.
+verify_uki_digest() {
+    local unpacked=$1
+    local ukis=("$unpacked"/boot/EFI/Linux/*.efi)
+    local filtered=()
+    local uki
+    for uki in "${ukis[@]}"; do
+        [[ -f $uki && $uki != *.addon.efi ]] && filtered+=("$uki")
+    done
+    if [[ ${#filtered[@]} -ne 1 ]]; then
+        echo "FAIL: expected exactly one UKI under $unpacked/boot/EFI/Linux, found ${#filtered[@]}" >&2
+        exit 1
+    fi
+    uki=${filtered[0]}
+    local cmdline actual expected
+    cmdline=$($SUDO_CMD python3 -I scripts/uki_pe.py "$uki" .cmdline --text)
+    actual=$($SUDO_CMD podman run --rm --privileged --security-opt label=type:unconfined_t \
+        --rootfs "$unpacked:O" -v "$unpacked:/target:ro" \
+        bootc container compute-composefs-digest /target | tr -d '[:space:]')
+    expected="composefs.digest=v1-sha512-12:${actual}"
+    if [[ " $cmdline " != *" $expected "* ]]; then
+        echo "FAIL: UKI composefs digest does not match unpacked OCI image" >&2
+        echo "  expected: $expected" >&2
+        echo "  cmdline:  $cmdline" >&2
+        exit 1
+    fi
+    if [[ ${secure_boot_signing:-false} == true ]]; then
+        if [[ " $cmdline " != *" lockdown=integrity "* ]]; then
+            echo "FAIL: signed UKI is missing lockdown=integrity in .cmdline" >&2
+            exit 1
+        fi
+    elif [[ " $cmdline " == *" lockdown=integrity "* ]]; then
+        echo "FAIL: unsigned UKI carries lockdown=integrity in .cmdline" >&2
+        exit 1
+    fi
+    echo "Verified UKI composefs digest (${actual:0:16}...)"
+}
+
+if [[ ${1:-} == --verify-uki ]]; then
+    verify_uki_digest "${2:?supply unpacked rootfs path}"
+    exit 0
+fi
+
+# CI checks out separately so it can delete the Secure Boot key right after UKI signing.
 if [[ ${1:-} == --checked-out ]]; then
     scratch=$2
     [[ $scratch =~ ^\.build-out\.[a-zA-Z0-9]+$ && -d $scratch && ! -L $scratch ]] || exit 1
@@ -20,7 +62,7 @@ if [[ ${1:-} != --checked-out ]]; then
     just bst artifact checkout oci/mercury.bst --directory "/src/$scratch/bundle"
 fi
 # Keep restored setuid files inaccessible outside the packing process.
-mkdir "$scratch/output"
+mkdir "$scratch/output" "$scratch/kernel" "$scratch/uki-out"
 $SUDO_CMD chown root:root "$scratch"
 $SUDO_CMD chmod 0700 "$scratch"
 bundle="$PWD/$scratch/bundle"
@@ -28,6 +70,61 @@ bundle="$PWD/$scratch/bundle"
 date_tag=$(date -u +%Y%m%d)
 echo "==> Restoring rootfs metadata..."
 $SUDO_CMD python3 -I scripts/image_rootfs.py restore "$bundle" "$date_tag"
+
+build_uki() {
+    local rootfs=$1 kernel_dir=$2 uki_out=$3
+    local signing=${secure_boot_signing:-false}
+    local key="$PWD/files/boot-keys/private/secure-boot.key"
+    local cert="$PWD/files/boot-keys/modules/linux-module-cert.crt"
+    local secret_mounts=()
+    if [[ $signing == true ]]; then
+        if [[ ! -s $key || ! -s $cert ]]; then
+            echo "FATAL: secure_boot_signing=true requires $key and $cert" >&2
+            exit 1
+        fi
+        secret_mounts=(
+            -v "${key}:/run/secrets/secure-boot.key:ro"
+            -v "${cert}:/run/secrets/secure-boot.crt:ro"
+        )
+    fi
+    echo "==> Building UKI (signed=${signing})..."
+    $SUDO_CMD podman run --rm --privileged --security-opt label=type:unconfined_t \
+        --rootfs "${rootfs}:O" \
+        -v "${rootfs}:/target:rw" \
+        -v "${kernel_dir}:/kernel:rw" \
+        -v "${uki_out}:/out:rw" \
+        "${secret_mounts[@]}" \
+        -e "SIGN_UKI=${signing}" \
+        bash -euo pipefail -c '
+            bootc container split-kernel-and-rootfs --rootfs /target --output /kernel
+            kvers=(/kernel/*)
+            [[ ${#kvers[@]} -eq 1 && -d ${kvers[0]} ]] || { echo "FATAL: expected one kernel dir in /kernel" >&2; exit 1; }
+            kver=$(basename "${kvers[0]}")
+            ukify_args=(--output "/out/${kver}.efi")
+            if [[ $SIGN_UKI == true ]]; then
+                epoch=$(date -u -d "$(openssl x509 -in /run/secrets/secure-boot.crt -noout -startdate | cut -d= -f2)" +%s)
+                export SOURCE_DATE_EPOCH="$epoch"
+                ukify_args+=(
+                    --signtool systemd-sbsign
+                    --secureboot-private-key /run/secrets/secure-boot.key
+                    --secureboot-certificate /run/secrets/secure-boot.crt
+                )
+            fi
+            bootc container ukify \
+                --rootfs /target \
+                --kernel-dir "/kernel/${kver}" \
+                -- "${ukify_args[@]}"
+        '
+    local ukis=("$uki_out"/*.efi)
+    [[ ${#ukis[@]} -eq 1 && -s ${ukis[0]} ]] || { echo "FATAL: ukify did not produce a UKI" >&2; exit 1; }
+    $SUDO_CMD mkdir -p "$rootfs/boot/EFI/Linux"
+    $SUDO_CMD mv "${ukis[0]}" "$rootfs/boot/EFI/Linux/$(basename "${ukis[0]}")"
+    $SUDO_CMD rm -rf "$kernel_dir" "$uki_out"
+}
+
+build_uki "$bundle/rootfs" "$PWD/$scratch/kernel" "$PWD/$scratch/uki-out"
+echo "==> Labeling rootfs components for Chunkah..."
+$SUDO_CMD python3 -I scripts/image_rootfs.py label "$bundle"
 
 labels=(
     --label com.github.containers.toolbox=true
@@ -69,6 +166,7 @@ NEW_ID=$($SUDO_CMD podman pull --quiet "oci:$PWD/$scratch/output/image")
 NEW_ID=${NEW_ID#sha256:}
 mounted=$($SUDO_CMD podman image mount "$NEW_ID")
 $SUDO_CMD python3 -I scripts/image_rootfs.py verify "$mounted" "$bundle/metadata.jsonl"
+verify_uki_digest "$mounted"
 $SUDO_CMD podman image umount "$NEW_ID" >/dev/null
 mounted=
 $SUDO_CMD podman tag "$NEW_ID" "$image"

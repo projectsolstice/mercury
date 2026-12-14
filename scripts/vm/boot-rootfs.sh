@@ -25,9 +25,17 @@ cleanup() {
     exit "$status"
 }
 trap cleanup EXIT
-kernels=("$root"/usr/lib/modules/*/vmlinuz)
-[[ ${#kernels[@]} == 1 && -s ${kernels[0]} ]]
-cp "${kernels[0]%/*}/initramfs.img" "$work/initrd"
+ukis=("$root"/boot/EFI/Linux/*.efi)
+if [[ ${#ukis[@]} == 1 && -s ${ukis[0]} ]]; then
+    kernel_path="$work/vmlinuz"
+    python3 -I scripts/uki_pe.py "${ukis[0]}" .linux "$kernel_path"
+    python3 -I scripts/uki_pe.py "${ukis[0]}" .initrd "$work/initrd"
+else
+    kernels=("$root"/usr/lib/modules/*/vmlinuz)
+    [[ ${#kernels[@]} == 1 && -s ${kernels[0]} ]]
+    kernel_path="${kernels[0]}"
+    cp "${kernels[0]%/*}/initramfs.img" "$work/initrd"
+fi
 
 # Mount virtiofs on /sysroot in the initramfs (no root= arg, so systemd skips block-device discovery).
 units="$work/extra/usr/lib/systemd/system"
@@ -80,7 +88,7 @@ ram=${vm_ram:-4096}
 qemu-system-x86_64 -vga std -enable-kvm -machine q35,memory-backend=mem -cpu host -smp "$cpus" -m "$ram" \
     -object "memory-backend-memfd,id=mem,size=${ram}M,share=on" \
     -chardev socket,id=fs,path="$work/fs.sock" -device vhost-user-fs-pci,chardev=fs,tag=mercury \
-    -kernel "${kernels[0]}" -initrd "$work/initrd" \
+    -kernel "$kernel_path" -initrd "$work/initrd" \
     -append 'vga=791 console=tty0 console=ttyS0 rw selinux=0 mercury.oobe=0 systemd.show_status=true systemd.log_target=console systemd.mask=bootloader-update.service systemd.mask=systemd-journal-flush.service' \
     -nic none -display none -serial "file:$serial" -monitor none -no-reboot &
 qemu_pid=$!

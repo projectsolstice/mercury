@@ -290,7 +290,7 @@ class InstallTests(unittest.TestCase):
         esp, root = "/dev/vda1", "/dev/vda2"
         root_block = root
         stages = [("validate", 5), ("partition", 15)]
-        kargs = ["--karg", "systemd.firstboot=no"]
+        kargs = []
         cleanup = [("umount", str(self.mnt / "boot/efi")), ("umount", str(self.mnt))]
         if encrypted:
             stages.append(("encrypt", 25))
@@ -310,8 +310,6 @@ class InstallTests(unittest.TestCase):
             self.assertEqual(crypt_calls[2][1]["input"], b"test pass")
             cleanup.append(luks_close)
             root_block = f"/dev/mapper/{mapper}"
-            kargs.extend(("--karg", "rd.luks.name=luks-uuid=mercury-root",
-                          "--karg", "rd.luks.options=luks-uuid=discard"))
         else:
             self.assertFalse(any(args[0] == "cryptsetup" for args in commands))
         stages.extend([("format", 35), ("mount", 45), ("install", 50),

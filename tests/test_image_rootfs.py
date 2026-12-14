@@ -143,3 +143,38 @@ class RootfsTests(unittest.TestCase):
         self.release.write_text("VERSION_ID=0\n")
         with self.assertRaisesRegex(ValueError, "IMAGE_VERSION"):
             image.stamp(self.release, "20261214")
+
+    def test_uki_split_restore_label_and_verify(self):
+        kdir = self.upper / "usr/lib/modules/6.19.0"
+        kdir.mkdir(parents=True)
+        (kdir / "vmlinuz").write_bytes(b"vmlinuz")
+        (kdir / "initramfs.img").write_bytes(b"initrd")
+        self.boot_owners.write_text(
+            "/usr/lib/modules/kernel\tboot\tweekly\n"
+            "/usr/lib/modules/6.19.0/vmlinuz\tboot\tweekly\n"
+            "/usr/lib/modules/6.19.0/initramfs.img\tboot\tweekly\n"
+        )
+        self.merge()
+        # restore without owners leaves Chunkah xattrs unset until label runs.
+        with self.metadata.open() as meta:
+            image.restore(self.root, meta, None, "20261214")
+        with self.assertRaises(OSError):
+            os.getxattr(self.release, "user.component")
+        # Simulate split-kernel-and-rootfs + ukify output.
+        (self.root / "usr/lib/modules/6.19.0/vmlinuz").unlink()
+        (self.root / "usr/lib/modules/6.19.0/initramfs.img").unlink()
+        uki = self.root / "boot/EFI/Linux/6.19.0.efi"
+        uki.parent.mkdir(parents=True)
+        uki.write_bytes(b"MZ-uki")
+        with self.owners.open() as owners:
+            image.label(self.root, owners)
+        self.assertEqual(os.getxattr(uki, "user.component"), b"boot")
+        self.assertEqual(os.getxattr(uki, "user.update-interval"), b"weekly")
+        self.assertEqual(os.getxattr(self.release, "user.component"), b"base")
+        with patch.object(os, "chown"):
+            with self.metadata.open() as meta:
+                image.verify(self.root, meta)
+        # Leftover vmlinuz alongside a UKI must fail verification.
+        (self.root / "usr/lib/modules/6.19.0/vmlinuz").write_bytes(b"vmlinuz")
+        with self.metadata.open() as meta, self.assertRaisesRegex(ValueError, "split kernel file"):
+            image.verify(self.root, meta)

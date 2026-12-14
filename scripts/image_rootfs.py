@@ -97,13 +97,6 @@ def stamp(path, version):
 
 def restore(root, metadata, owners, version):
     """Restore metadata on a private checkout (caller must chroot first)."""
-    components = {}
-    for line in owners:
-        if line.startswith("#") or not line.strip():
-            continue
-        name, component, interval = line.rstrip("\n").split("\t")
-        components[name] = (component.encode(), interval.encode())
-
     stamp(root / "usr/lib/os-release", version)
     # Match the SDK's normalized image epoch, including newly created dirs.
     epoch = int(os.environ.get("SOURCE_DATE_EPOCH", "1320937200"))
@@ -133,20 +126,73 @@ def restore(root, metadata, owners, version):
             os.chmod(path, stat.S_IMODE(mode))
         for key, value in attrs.items():
             os.setxattr(path, key, bytes.fromhex(value), follow_symlinks=False)
-        if stat.S_ISREG(mode) and rel in components:
-            component, interval = components[rel]
-            os.setxattr(path, "user.component", component)
-            os.setxattr(path, "user.update-interval", interval)
         os.utime(path, (epoch, epoch), follow_symlinks=False)
+    if owners is not None:
+        label(root, owners)
     print(f"Restored {len(seen)} entries")
+
+
+def label(root, owners):
+    """Apply Chunkah component xattrs (caller must chroot first)."""
+    epoch = int(os.environ.get("SOURCE_DATE_EPOCH", "1320937200"))
+    labeled = 0
+    for line in owners:
+        if line.startswith("#") or not line.strip():
+            continue
+        name, component, interval = line.rstrip("\n").split("\t")
+        path = root / name.lstrip("/")
+        try:
+            info = path.lstat()
+        except FileNotFoundError:
+            continue  # split out into the UKI (vmlinuz / initramfs.img)
+        if stat.S_ISREG(info.st_mode):
+            os.setxattr(path, "user.component", component.encode(), follow_symlinks=False)
+            os.setxattr(path, "user.update-interval", interval.encode(), follow_symlinks=False)
+            labeled += 1
+    uki_dir = root / "boot/EFI/Linux"
+    if uki_dir.is_dir():
+        root_info = root.lstat()
+        for rel_dir in ("boot/EFI", "boot/EFI/Linux"):
+            d = root / rel_dir
+            os.chown(d, root_info.st_uid, root_info.st_gid, follow_symlinks=False)
+            os.chmod(d, 0o755)
+            os.utime(d, (epoch, epoch), follow_symlinks=False)
+        for uki in sorted(uki_dir.glob("*.efi")):
+            os.chown(uki, root_info.st_uid, root_info.st_gid, follow_symlinks=False)
+            os.chmod(uki, 0o644)
+            os.setxattr(uki, "user.component", b"boot", follow_symlinks=False)
+            os.setxattr(uki, "user.update-interval", b"weekly", follow_symlinks=False)
+            os.utime(uki, (epoch, epoch), follow_symlinks=False)
+            labeled += 1
+    print(f"Labeled {labeled} entries")
+
+
+def _is_split_kernel_path(rel):
+    parts = rel.strip("/").split("/")
+    return (len(parts) == 5 and parts[:3] == ["usr", "lib", "modules"]
+            and parts[4] in ("vmlinuz", "initramfs.img", ".vmlinuz.hmac"))
 
 
 def verify(root, metadata):
     """Verify modes, ownership, hardlinks, xattrs, and boot mount points."""
+    uki_dir = root / "boot/EFI/Linux"
+    ukis = sorted(p for p in uki_dir.glob("*.efi") if not p.name.endswith(".addon.efi")) if uki_dir.is_dir() else []
+    has_uki = bool(ukis)
+    root_info = root.lstat()
+    for uki in ukis:
+        info = uki.lstat()
+        if not stat.S_ISREG(info.st_mode) or info.st_size == 0:
+            raise ValueError(f"invalid UKI: /{uki.relative_to(root)}")
+        if (stat.S_IMODE(info.st_mode), info.st_uid, info.st_gid) != (0o644, root_info.st_uid, root_info.st_gid):
+            raise ValueError(f"unexpected UKI mode or ownership: /{uki.relative_to(root)}")
     seen = set()
     for line in metadata:
         rel, mode, uid, gid, attrs, link = json.loads(line)
         if rel in seen or rel in ("/", "/sysroot") or rel.startswith("/sysroot/"):
+            continue
+        if has_uki and _is_split_kernel_path(rel):
+            if os.path.lexists(root / rel.lstrip("/")):
+                raise ValueError(f"UKI image still contains split kernel file: {rel}")
             continue
         seen.add(rel)
         path = root / rel.lstrip("/")
@@ -185,6 +231,8 @@ def main():
     apply = commands.add_parser("restore")
     apply.add_argument("bundle", type=Path)
     apply.add_argument("version")
+    tag = commands.add_parser("label")
+    tag.add_argument("bundle", type=Path)
     check = commands.add_parser("verify")
     check.add_argument("root", type=Path)
     check.add_argument("metadata", type=Path)
@@ -199,12 +247,17 @@ def main():
             os.chroot(args.root)
             os.chdir("/")
             verify(Path("/"), metadata)
+    elif args.command == "label":
+        with (args.bundle / "ownership.tsv").open() as owners:
+            os.chroot(args.bundle / "rootfs")
+            os.chdir("/")
+            label(Path("/"), owners)
     else:
-        with (args.bundle / "metadata.jsonl").open() as metadata, (args.bundle / "ownership.tsv").open() as owners:
+        with (args.bundle / "metadata.jsonl").open() as metadata:
             # Contain absolute symlinks within the disposable rootfs.
             os.chroot(args.bundle / "rootfs")
             os.chdir("/")
-            restore(Path("/"), metadata, owners, args.version)
+            restore(Path("/"), metadata, None, args.version)
 
 
 if __name__ == "__main__":

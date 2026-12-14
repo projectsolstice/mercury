@@ -19,6 +19,7 @@ on:
       - "include/**"
       - "scripts/bst_ghcr_cache.py"
       - "scripts/image_rootfs.py"
+      - "scripts/uki_pe.py"
       - "scripts/*.sh"
       - "scripts/vm/**"
       - ".github/workflows/build.yml"
@@ -273,15 +274,14 @@ jobs:
           just bst artifact checkout oci/mercury.bst --directory "/src/$scratch/bundle"
           wait "$pull_chunkah"
 
-      - name: Remove Secure Boot key
-        if: always() && env.SIGN == 'true'
-        run: rm -f files/boot-keys/private/secure-boot.key
-
       # Reclaim the CAS while Chunkah packs; wait before install-test allocates both 30 GiB disks.
+      # The Secure Boot key stays staged through pack-checked-out so ukify can sign the UKI,
+      # and is deleted immediately afterward (with an if: always() backstop below).
       - name: Pack, verify, and lint image
         timeout-minutes: 30
         env:
           BUILD_IMAGE_NAME: ${{ env.IMAGE_NAME }}
+          BUILD_SECURE_BOOT_SIGNING: ${{ env.SIGN }}
           CHUNKAH_MAX_LAYERS: "120"
           OCI_IMAGE_REVISION: ${{ github.sha }}
           SCRATCH: ${{ steps.checkout-rootfs.outputs.scratch }}
@@ -295,6 +295,7 @@ jobs:
           bash scripts/vm/setup-ci.sh >"$tooling_log" 2>&1 &
           tooling=$!
           just pack-checked-out "$SCRATCH"
+          rm -f files/boot-keys/private/secure-boot.key
           if ! wait "$tooling"; then
             echo "::error::VM tooling installation failed:"
             cat "$tooling_log" || true
@@ -311,8 +312,13 @@ jobs:
           echo "==> Unpacking OCI image..."
           sudo umoci raw unpack --image "$MERCURY_OCI:latest" "$MERCURY_ROOTFS"
           sudo python3 -I scripts/image_rootfs.py verify "$MERCURY_ROOTFS" "$SCRATCH/bundle/metadata.jsonl"
+          just verify-uki "$MERCURY_ROOTFS"
           just lint
           wait "$cleanup"
+
+      - name: Remove Secure Boot key
+        if: always() && env.SIGN == 'true'
+        run: rm -f files/boot-keys/private/secure-boot.key
 
       # PR builds run the fast ephemeral boot-test (~1.5m). Main/dispatch runs
       # the unified install-test below, which exercises real unencrypted + LUKS2

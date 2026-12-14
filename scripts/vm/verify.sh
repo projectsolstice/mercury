@@ -24,7 +24,10 @@ verify_guest() {
     check plymouth-theme 'test -r /usr/share/plymouth/themes/spinner/spinner.plymouth -a -r /usr/share/plymouth/themes/spinner/watermark.png'
     check core-apps 'command -v nautilus gnome-disks baobab gnome-text-editor'
     if [[ $runner == local_command && ${2:-} != --ephemeral ]]; then
-        check boot-kargs 'grep -qw quiet /proc/cmdline && grep -qw splash /proc/cmdline && grep -qw loglevel=3 /proc/cmdline && grep -qw rd.udev.log_level=3 /proc/cmdline'
+        check boot-kargs 'grep -qw quiet /proc/cmdline && grep -qw splash /proc/cmdline && grep -qw loglevel=3 /proc/cmdline && grep -qw rd.udev.log_level=3 /proc/cmdline && grep -qw systemd.firstboot=no /proc/cmdline && grep -qw rd.luks.options=discard /proc/cmdline'
+        check composefs-cmdline 'grep -qE "(^| )composefs(\.digest)?=" /proc/cmdline'
+        check oobe-active 'test -f /run/mercury/oobe-active'
+        check fs-verity-clean '! dmesg | grep -q "fs-verity.*FILE CORRUPTED"'
     fi
     check bootc 'bootc status'
     check zram 'test -e /sys/block/zram0'

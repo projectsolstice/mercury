@@ -24,10 +24,15 @@ class GuestTests(unittest.TestCase):
         for result in (boot, install):
             self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
             self.assertIn("PASS homed-lifecycle", result.stdout)
-        self.assertNotIn("PASS boot-kargs", boot.stdout)
-        self.assertIn("PASS boot-kargs", install.stdout)
-        self.assertEqual(boot.stdout.splitlines()[:-1],
-                         install.stdout.replace("  PASS boot-kargs\n", "").splitlines()[:-1])
+        install_only = ("  PASS boot-kargs\n", "  PASS composefs-cmdline\n",
+                        "  PASS oobe-active\n", "  PASS fs-verity-clean\n")
+        for marker in install_only:
+            self.assertNotIn(marker.strip(), boot.stdout)
+            self.assertIn(marker.strip(), install.stdout)
+        filtered = install.stdout
+        for marker in install_only:
+            filtered = filtered.replace(marker, "")
+        self.assertEqual(boot.stdout.splitlines()[:-1], filtered.splitlines()[:-1])
 
     def test_serial_pr_vm_runs_all_ephemeral_checks(self):
         result = self.verify("local_command", mode="--ephemeral")
