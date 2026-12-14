@@ -17,7 +17,7 @@ verify_uki_digest() {
     local cmdline actual expected
     cmdline=$($SUDO_CMD python3 -I scripts/uki_pe.py "$uki" .cmdline --text)
     actual=$($SUDO_CMD podman run --rm --privileged --security-opt label=type:unconfined_t \
-        --rootfs "$unpacked:O" -v "$unpacked:/target:ro" \
+        -v "$unpacked:/target:ro" --rootfs "$unpacked:O" \
         bootc container compute-composefs-digest /target | tr -d '[:space:]')
     expected="composefs.digest=v1-sha512-12:${actual}"
     if [[ " $cmdline " != *" $expected "* ]]; then
@@ -89,12 +89,12 @@ build_uki() {
     fi
     echo "==> Building UKI (signed=${signing})..."
     $SUDO_CMD podman run --rm --privileged --security-opt label=type:unconfined_t \
-        --rootfs "${rootfs}:O" \
         -v "${rootfs}:/target:rw" \
         -v "${kernel_dir}:/kernel:rw" \
         -v "${uki_out}:/out:rw" \
         "${secret_mounts[@]}" \
         -e "SIGN_UKI=${signing}" \
+        --rootfs "${rootfs}:O" \
         bash -euo pipefail -c '
             bootc container split-kernel-and-rootfs --rootfs /target --output /kernel
             kvers=(/kernel/*)
