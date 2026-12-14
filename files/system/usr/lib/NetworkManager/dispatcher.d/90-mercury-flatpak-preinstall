@@ -23,7 +23,4 @@ if grep -qw 'mercury\.live=1' "${cmdline}" 2>/dev/null; then
     exit 0
 fi
 
-# Boot already queues this service. Retry on later connectivity changes.
-systemctl is-active --quiet graphical.target || exit 0
-
-systemctl start --no-block mercury-flatpak-preinstall.service >/dev/null 2>&1 || true
+systemctl start --no-block mercury-flatpak-preinstall.service

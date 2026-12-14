@@ -147,6 +147,7 @@ def build_checks() -> list[tuple[str, object]]:
     checks.extend([
         ("bootc", lambda: _run(["bootc", "status"])),
         ("zram", lambda: _assert_regex(r"/dev/zram0\s", Path("/proc/swaps").read_text())),
+        ("bootc-service-conditions", lambda: _run(["systemd-analyze", "condition", "--unit=bootc-fetch-apply-updates.service"])),
         ("bootc-updates", lambda: _run(["systemctl", "is-active", "bootc-fetch-apply-updates.timer"])),
         ("systemd-oomd", lambda: _run(["systemctl", "is-active", "systemd-oomd.service"])),
         ("systemd-homed", lambda: _run(["systemctl", "is-active", "systemd-homed.service"])),

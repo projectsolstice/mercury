@@ -38,20 +38,26 @@ rollback:
 
 # Verify the booted image's keyless cosign signature
 verify:
-    #!/usr/bin/bash
-    set -euo pipefail
-    fields="$(bootc status --json | python3 -c '
-    import json, sys
-    image = json.load(sys.stdin)["status"]["booted"]["image"]
+    #!/usr/bin/python3
+    import json
+    import re
+    import subprocess
+
+    status = json.loads(subprocess.check_output(["bootc", "status", "--json"]))
+    image = status["status"]["booted"]["image"]
+    digest = image["imageDigest"]
+    if not re.fullmatch(r"sha256:[0-9a-f]{64}", digest):
+        raise SystemExit("Invalid booted image digest")
+    ref = image["image"]["image"].removeprefix("docker://").split("@")[0] + "@" + digest
     with open("/usr/share/mercury/image-info.json") as f:
         info = json.load(f)
-    print(image["image"]["image"].removeprefix("docker://"), image["imageDigest"], info["image-name"], info["image-vendor"])
-    ')"
-    read -r name digest repo vendor <<< "$fields"
-    [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ && -n "$repo" && -n "$vendor" ]]
-    echo "Verifying ${name}@${digest}"
-    podman run --rm ghcr.io/sigstore/cosign/cosign:v3.1.4@sha256:0f06154836d2de34f887a5c273506d52ca43edaa1d9e53e6510fa78a48f69c2d verify \
-        --certificate-identity-regexp "(?i)^https://github\\.com/${vendor}/${repo}/\\.github/workflows/build\\.yml@refs/heads/main\$" \
-        --certificate-oidc-issuer https://token.actions.githubusercontent.com \
-        "${name}@${digest}" >/dev/null
-    echo "Signature OK"
+    repo = re.escape(info["image-vendor"] + "/" + info["image-name"])
+    print("Verifying", ref, flush=True)
+    subprocess.run([
+        "podman", "run", "--rm",
+        "ghcr.io/sigstore/cosign/cosign:v3.1.4@sha256:0f06154836d2de34f887a5c273506d52ca43edaa1d9e53e6510fa78a48f69c2d",
+        "verify", "--certificate-identity-regexp",
+        rf"(?i)^https://github\.com/{repo}/\.github/workflows/build\.yml@refs/heads/main$",
+        "--certificate-oidc-issuer", "https://token.actions.githubusercontent.com", ref,
+    ], check=True, stdout=subprocess.DEVNULL)
+    print("Signature OK")

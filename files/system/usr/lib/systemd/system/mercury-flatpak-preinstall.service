@@ -9,14 +9,12 @@ Wants=network-online.target
 After=sysinit.target basic.target network-online.target
 Conflicts=shutdown.target
 Before=shutdown.target
-StartLimitIntervalSec=10min
-StartLimitBurst=3
 
 [Service]
 Type=oneshot
 ExecStart=/usr/bin/flatpak preinstall --system -y --noninteractive
 Restart=on-failure
-RestartSec=30s
+RestartSec=5min
 Nice=19
 IOSchedulingClass=idle
 CPUWeight=20

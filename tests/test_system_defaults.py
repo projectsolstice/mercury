@@ -48,7 +48,7 @@ class SystemDefaultsTests(unittest.TestCase):
         name = "bootc-fetch-apply-updates"
         self.assertTrue((units / f"timers.target.wants/{name}.timer").is_symlink())
         for kind in ("service", "timer"):
-            lines = (units / f"{name}.{kind}.d/10-mercury.conf").read_text().splitlines()
+            lines = (units / f"{name}.{kind}.d/05-composefs.conf").read_text().splitlines()
             self.assertIn("ConditionPathExists=", lines)
             self.assertIn("ConditionKernelCommandLine=!mercury.live=1", lines)
             for key in ("composefs", "composefs.digest"):
@@ -330,7 +330,8 @@ class SystemDefaultsTests(unittest.TestCase):
         self.assertIn("ExecStart=/usr/bin/flatpak preinstall --system -y --noninteractive", service)
         self.assertIn("DefaultDependencies=no", service)
         self.assertIn("Restart=on-failure", service)
-        self.assertIn("RestartSec=30s", service)
+        self.assertIn("RestartSec=5min", service)
+        self.assertNotIn("StartLimit", service)
         units = ROOT / "files/system/usr/lib/systemd/system"
         name = "mercury-flatpak-preinstall.service"
         self.assertTrue((units / "multi-user.target.wants" / name).samefile(units / name))
@@ -353,9 +354,6 @@ class SystemDefaultsTests(unittest.TestCase):
             fake_systemctl = fake_bin / "systemctl"
             fake_systemctl.write_text(
                 """#!/bin/sh
-if [ "$1" = "is-active" ]; then
-    [ "${GRAPHICAL_ACTIVE:-1}" = 1 ] && exit 0 || exit 3
-fi
 printf '%s\\n' "$*" >> "$SYSTEMCTL_LOG"
 exit 0
 """,
@@ -380,15 +378,7 @@ exit 0
             self.assertFalse(systemctl_log.exists())
             cmdline.write_text("quiet splash\n", encoding="utf-8")
 
-            # 3. Skips while graphical.target is inactive (during initial boot).
-            subprocess.run(
-                ["bash", str(dispatcher), "wlan0", "up"],
-                env={**base_env, "GRAPHICAL_ACTIVE": "0"},
-                check=True,
-            )
-            self.assertFalse(systemctl_log.exists())
-
-            # 4. Triggers on wlan0 up and FULL connectivity-change.
+            # Retry when connectivity arrives, even during initial boot.
             subprocess.run(["bash", str(dispatcher), "wlan0", "up"], env=base_env, check=True)
             subprocess.run(
                 ["bash", str(dispatcher), "", "connectivity-change"],
@@ -458,6 +448,7 @@ exit 0
             / "files/system/usr/lib/systemd/system/bootc-fetch-apply-updates.service.d/10-mercury.conf"
         ).read_text()
         self.assertIn("ConditionACPower=true", bootc_upd)
+        self.assertIn("ExecStart=\nExecStart=/usr/bin/bootc upgrade --quiet\n", bootc_upd)
 
         journald = (
             ROOT / "files/system/usr/lib/systemd/journald.conf.d/50-mercury.conf"
