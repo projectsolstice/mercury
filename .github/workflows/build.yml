@@ -27,10 +27,7 @@ on:
   workflow_dispatch:
   pull_request:
     branches: [main]
-    # Omit `opened`: adding the `build` label (even at PR creation time via
-    # `gh pr create --label build` or the UI) fires `labeled`, avoiding a
-    # skipped run on every non-build PR and Renovate bump.
-    types: [synchronize, reopened, labeled]
+    types: [opened, synchronize, reopened, labeled]
 
 permissions: read-all
 
@@ -471,3 +468,26 @@ jobs:
         run: |
           [[ "$SCRATCH" =~ ^\.build-out\.[a-zA-Z0-9]+$ ]]
           sudo rm -rf --one-file-system -- "$SCRATCH"
+
+  # Required check for main branch protection: passes immediately when a PR does
+  # not carry the `build` label, and requires `image` to succeed when it does
+  # (so native GitHub auto-merge waits for the full build + install-test).
+  build-gate:
+    if: always() && github.event_name == 'pull_request' && !cancelled()
+    needs: [slice, image]
+    runs-on: ubuntu-26.04
+    permissions: {}
+    steps:
+      - name: Check build result
+        env:
+          HAS_BUILD_LABEL: ${{ contains(github.event.pull_request.labels.*.name, 'build') }}
+          IMAGE_RESULT: ${{ needs.image.result }}
+        run: |
+          if [ "$HAS_BUILD_LABEL" != true ]; then
+            echo "No 'build' label; skipping build gate."
+            exit 0
+          fi
+          if [ "$IMAGE_RESULT" != success ]; then
+            echo "::error::image job did not succeed (result: $IMAGE_RESULT)"
+            exit 1
+          fi
