@@ -127,7 +127,7 @@ class Registry:
         self._http = urllib3.PoolManager(
             num_pools=8,
             maxsize=32,
-            retries=urllib3.Retry(total=False, redirect=5),
+            retries=urllib3.Retry(total=5, connect=0, read=0, status=0, other=0, redirect=5),
         )
 
     def _url(self, path: str) -> str:

@@ -68,6 +68,12 @@ class FakeRegistry(http.server.BaseHTTPRequestHandler):
         return self.rfile.read(int(self.headers.get("Content-Length") or 0))
 
     def do_GET(self):
+        if self.path.startswith("/cdn/"):
+            # Blob CDN must never receive the registry Bearer token.
+            if self.headers.get("Authorization"):
+                return self._send(400)
+            body = self.blobs.get(self.path.removeprefix("/cdn/"))
+            return self._send(200, body) if body is not None else self._send(404)
         if not self._authorized():
             return
         if self.path.startswith("/token"):
@@ -80,8 +86,12 @@ class FakeRegistry(http.server.BaseHTTPRequestHandler):
             body = self.manifests.get(m.group(1))
             return self._send(200, body) if body else self._send(404)
         if m := re.match(r"/v2/.+/blobs/(sha256:[0-9a-f]+)$", self.path):
-            body = self.blobs.get(m.group(1))
-            return self._send(200, body) if body is not None else self._send(404)
+            digest = m.group(1)
+            if digest not in self.blobs:
+                return self._send(404)
+            # Mimic GHCR's 307 redirect to a separate blob CDN host.
+            port = self.server.server_address[1]
+            return self._send(307, headers={"Location": f"http://localhost:{port}/cdn/{digest}"})
         self._send(404)
 
     def do_HEAD(self):
