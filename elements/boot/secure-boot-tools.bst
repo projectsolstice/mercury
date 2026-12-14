@@ -7,13 +7,9 @@ kind: manual
 build-depends:
 - build-tools/sandbox-tools.bst
 
-# The boot layer stages these tools through boot/secure-boot-tools-files.bst,
-# without these dependencies; deps.bst puts them in the base and the
-# final OCI elements fail if the base lacks what mercury-secure-boot runs.
-depends:
-- freedesktop-sdk.bst:public-stacks/runtime-minimal.bst
-- boot/efibootmgr.bst
-- gnome-build-meta.bst:freedesktop-sdk-extra.bst:components/mokutil.bst
+# No runtime depends: this element is staged directly into the boot layer,
+# which may not carry base content. deps.bst puts runtime-minimal, efibootmgr,
+# and mokutil in the base, and oci/mercury.bst fails if they are missing.
 
 variables:
   strip-binaries: ''

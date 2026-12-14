@@ -1,9 +1,9 @@
 name: Build Mercury
 
-# One stream, one image. Pushes to main build, sign, boot-test, install-test,
-# and publish ghcr.io/<owner>/mercury:latest plus a dated tag. Same-repo PRs
-# labeled `build` build (using parallel slices + writable GHCR artifact cache),
-# rechunk, lint, and boot-test — they never sign and never push the image.
+# One stream, one image. Pushes to main build, sign, install-test, and publish
+# ghcr.io/<owner>/mercury:latest plus a dated tag. Same-repo PRs labeled `build`
+# build (using parallel slices + writable GHCR artifact cache), sign with
+# ephemeral test keys, rechunk, lint, and install-test — they never publish.
 # Fork PRs are blocked from this workflow entirely.
 
 on:
@@ -25,11 +25,6 @@ on:
       - ".github/workflows/build.yml"
       - ".github/actions/**"
   workflow_dispatch:
-    inputs:
-      continuation:
-        description: Continuation count for a build that hit the time budget (set automatically)
-        required: false
-        default: '0'
   pull_request:
     branches: [main]
     # Omit `opened`: adding the `build` label (even at PR creation time via
@@ -134,7 +129,6 @@ jobs:
     permissions:
       contents: read
       packages: write
-      actions: write # dispatch continuation run on timeout (main only)
       id-token: write # keyless cosign OIDC (main only)
     outputs:
       digest: ${{ steps.push.outputs.digest }}
@@ -168,32 +162,22 @@ jobs:
           ' </dev/null >/dev/null 2>&1 &
           echo $! > "${RUNNER_TEMP}/disk-cleanup.pid"
 
-      # Assemble the unsigned image on PRs, or the shared base on main (the
-      # signing pass below adds the signed boot layer).
-      - name: Build image
+      # Assemble the shared base (the signing pass below adds the signed boot
+      # layer using production keys on main or ephemeral test keys on PRs).
+      - name: Build base image
         id: bst
         uses: ./.github/actions/bst-build
         with:
-          targets: ${{ github.event_name == 'pull_request' && 'oci/mercury.bst' || 'oci/mercury-base.bst' }}
+          targets: oci/mercury-base.bst
           cache-push: 'false'
           registry-token: ${{ github.token }}
           budget-minutes: '270'
           log-name: buildstream-logs-x86_64
 
-      # A cold build can need more than one job's worth of time. Each run
-      # resumes from the cache, so continue automatically a bounded number
-      # of times on main instead of waiting for someone to press re-run.
-      - name: Dispatch continuation
+      - name: Fail on build timeout
         if: steps.bst.outputs.timed-out == 'true'
-        env:
-          GH_TOKEN: ${{ github.token }}
-          CURRENT: ${{ inputs.continuation || '0' }}
         run: |
-          if [ "$SIGN" = true ] && [ "$CURRENT" -lt 3 ]; then
-            NEXT=$((CURRENT + 1))
-            gh workflow run build.yml --repo "$GITHUB_REPOSITORY" --ref "$GITHUB_REF_NAME" -f continuation="$NEXT"
-            echo "::notice::Dispatched continuation ${NEXT}/3"
-          fi
+          echo "::error::BuildStream hit the time budget; re-run to resume from cache."
           exit 1
 
       # Mirror the runtime closure (not build-time deps or composed oci/*
@@ -215,10 +199,8 @@ jobs:
           just bst artifact push --deps run --artifact-remote http://127.0.0.1:50051 oci/layers/mercury-stack.bst
 
       # Read-only cache pass for Secure Boot signing: the signing key is staged
-      # locally, so nothing built here may leave the runner. Most artifacts are
-      # already in ~/.cache/buildstream from the step above.
+      # locally, so nothing built here may leave the runner.
       - name: Start cache proxy (read-only)
-        if: env.SIGN == 'true'
         env:
           CACHE_PUSH: '0'
           REGISTRY_USER: ${{ github.actor }}
@@ -253,15 +235,8 @@ jobs:
       - name: Generate ephemeral test signing keys (PR)
         if: env.SIGN != 'true'
         run: |
-          umask 077
-          mkdir -p files/boot-keys/private
-          conf=$(mktemp); trap 'rm -f "$conf"' EXIT
-          printf '[req]\ndistinguished_name=dn\nprompt=no\nx509_extensions=ext\n[dn]\nO=Project Solstice\nOU=Mercury\nCN=TEST Mercury Secure Boot Signing Key - do not ship\n[ext]\nbasicConstraints=critical,CA:FALSE\nkeyUsage=digitalSignature\nextendedKeyUsage=codeSigning\nsubjectKeyIdentifier=hash\nauthorityKeyIdentifier=keyid\n' > "$conf"
-          openssl req -x509 -new -quiet -config "$conf" -newkey rsa:4096 -sha256 -nodes -days 36500 \
-            -keyout files/boot-keys/private/secure-boot.key -out files/boot-keys/private/secure-boot.crt
-          openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 -out files/boot-keys/private/tpm2-pcr-private-key.pem
-          openssl pkey -in files/boot-keys/private/tpm2-pcr-private-key.pem -pubout -out files/boot-keys/private/tpm2-pcr-public-key.pem
-          chmod 644 files/boot-keys/private/secure-boot.crt files/boot-keys/private/tpm2-pcr-public-key.pem
+          just secure-boot-keygen ephemeral
+          just pcr-keygen ephemeral
 
       # BuildStream schedules the signed EFI chain and modules via oci/mercury.bst.
       - name: Build signed image
@@ -368,13 +343,12 @@ jobs:
           rm -f install-test.raw
           exit "$status"
 
-      - name: Upload boot-test logs
+      - name: Upload install-test logs
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: boot-test-logs
+          name: install-test-logs
           path: |
-            logs/boot-test/
             install-test-serial.log
             install-test-luks-serial.log
             install-test-luks-tpm-serial.log

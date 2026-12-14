@@ -26,7 +26,7 @@ Use when changing OCI layers (`elements/oci/`), post-install integration, the Se
 
 1. `just validate` — tests + full BST graph
 2. `just lint` — `bootc container lint` on exported image
-3. `just boot-test` — headless QEMU smoke test (`graphical.target`, `bootc status`)
+3. `just install-test` — QEMU unencrypted + LUKS2 + Secure Boot + TPM2 verification
 4. `just boot-fast` — interactive ephemeral VM via `bcvk` + `virtiofsd`
 5. Local OTA test — see [`references/local-ota.md`](references/local-ota.md)
 

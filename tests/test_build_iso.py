@@ -50,7 +50,7 @@ class LiveOverlayTests(unittest.TestCase):
         self.fail("Missing TRAILER!!!")
 
     def test_archive_is_deterministic_newc_with_live_mount_and_masks(self):
-        with patch.object(iso.shutil, "which", return_value=None), patch.object(iso, "zstd", None):
+        with patch.object(iso.shutil, "which", return_value=None):
             archive = iso.build_live_overlay_cpio("TEST-LIVE_01")
             self.assertEqual(archive, iso.build_live_overlay_cpio("TEST-LIVE_01"))
         entries = self.parse_archive(archive)
@@ -93,13 +93,6 @@ class LiveOverlayTests(unittest.TestCase):
         self.assertEqual(run.call_args.args[0], ["/bin/zstd", "-q", "-3", "-T1", "-c"])
         self.parse_archive(run.call_args.kwargs["input"])
         self.assertTrue(run.call_args.kwargs["check"])
-
-    def test_python_zstd_fallback(self):
-        with patch.object(iso.shutil, "which", return_value=None), patch.object(iso, "zstd") as zstd:
-            zstd.compress.return_value = b"compressed"
-            self.assertEqual(iso.build_live_overlay_cpio(), b"compressed")
-        self.parse_archive(zstd.compress.call_args.args[0])
-        self.assertEqual(zstd.compress.call_args.kwargs, {"level": 3})
 
 
 class BootFilesTests(unittest.TestCase):
@@ -166,7 +159,7 @@ class BootFilesTests(unittest.TestCase):
                 iso.validate_label(label)
 
 
-class BuildIsoTests(unittest.TestCase):
+class PackAndBuildIsoTests(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
@@ -186,31 +179,19 @@ class BuildIsoTests(unittest.TestCase):
         self.commands = []
         self.mcopy_contents = {}
         self.fail_command = None
-        self.skopeo = "/bin/skopeo"
-        self.expected_mount = ["podman", "image", "mount", "--", self.image]
-        self.expected_umount = ["podman", "image", "umount", "--", self.image]
         for mocked in (
             patch.object(iso.shutil, "which", side_effect=self.which),
-            patch.object(iso, "zstd", None),
             patch.object(iso.subprocess, "run", side_effect=self.run_command),
         ):
             mocked.start()
             self.addCleanup(mocked.stop)
 
     def which(self, command):
-        if command == "skopeo":
-            return self.skopeo
-        if command not in {"zstd", "mkfs.vfat"}:
-            return f"/bin/{command}"
-        return None
+        return None if command in {"zstd", "mkfs.vfat"} else f"/bin/{command}"
 
     def run_command(self, argv, **kwargs):
-        if argv[:3] == ["podman", "image", "exists"]:
-            return subprocess.CompletedProcess(argv, 0)
         self.assertTrue(kwargs["check"])
         self.commands.append(argv)
-        if argv == self.expected_mount:
-            return subprocess.CompletedProcess(argv, 0, stdout=f"{self.root}\n")
         if argv[0] == "/bin/mkfs.fat":
             self.assertEqual(argv[1:3], ["-F", "32"])
             self.assertEqual(Path(argv[3]).stat().st_size, 64 * iso.MIB)
@@ -225,40 +206,31 @@ class BuildIsoTests(unittest.TestCase):
             raise subprocess.CalledProcessError(1, argv)
         return subprocess.CompletedProcess(argv, 0)
 
-    def build(self, **kwargs):
+    def test_pack_iso_from_root_orchestrates_tools_and_publishes_atomically(self):
         self.output.write_bytes(b"previous ISO")
-        return iso.build_iso(self.image, self.output, label="TEST-LIVE",
-                             compression_level=9, workdir=self.workdir, **kwargs)
-
-    def test_build_orchestrates_tools_and_publishes_atomically(self):
-        self.assertEqual(self.build(), self.output)
+        self.workdir.mkdir()
+        result = iso.pack_iso_from_root(
+            self.root, self.workdir, self.output, label="TEST-LIVE", compression_level=9,
+        )
+        self.assertEqual(result, self.output)
         self.assertEqual(self.output.read_bytes(), b"new ISO")
         self.assertFalse(self.partial.exists())
-        self.assertEqual(list(self.workdir.iterdir()), [])
-        self.assertEqual(self.commands[0], self.expected_mount)
-        self.assertEqual(self.commands[-2], self.expected_umount)
-        iso_root = Path(self.commands[-1][-1])
+        iso_root = self.workdir / "iso"
         self.assertEqual(self.commands[-1], [
             "xorriso", "-as", "mkisofs", "-o", str(self.partial), "-V", "TEST-LIVE",
             "-iso-level", "3", "-R", "-J", "-joliet-long", "-e", "efiboot.img",
             "-no-emul-boot", "-efi-boot-part", "--efi-boot-image", str(iso_root),
         ])
         self.assertIn([
-            "/bin/skopeo", "copy", "--dest-compress-format", "zstd",
-            f"containers-storage:{self.image}", f"oci:{iso_root / 'mercury-oci'}",
-        ], self.commands)
-        self.assertIn([
             "mksquashfs", str(self.root), str(iso_root / "LiveOS/rootfs.squashfs"),
             "-comp", "zstd", "-Xcompression-level", "9", "-noappend", "-wildcards",
             "-e", "var/cache/*", "tmp/*", "run/*", "proc/*", "sys/*", "dev/*",
         ], self.commands)
         esp = str(iso_root / "efiboot.img")
-        self.assertEqual([command for command in self.commands if command[0] == "mmd"], [
+        self.assertEqual([c for c in self.commands if c[0] == "mmd"], [
             ["mmd", "-i", esp, f"::/{name}"]
             for name in ("EFI", "EFI/BOOT", "EFI/mercury", "loader", "loader/entries")
         ])
-        self.assertEqual([command[:3] for command in self.commands if command[0] == "mcopy"],
-                         [["mcopy", "-i", esp]] * 7)
         self.assertEqual(set(self.mcopy_contents), {
             "::/EFI/BOOT/BOOTX64.EFI", "::/EFI/mercury/vmlinuz", "::/EFI/mercury/initramfs.img",
             "::/EFI/mercury/live-overlay.img", "::/loader/loader.conf",
@@ -266,50 +238,16 @@ class BuildIsoTests(unittest.TestCase):
         })
         self.assertIn(b"TEST-LIVE", self.mcopy_contents["::/EFI/mercury/live-overlay.img"])
 
-    def test_falls_back_to_podman_oci_export(self):
-        self.skopeo = None
-        self.build()
-        oci = Path(self.commands[-1][-1]) / "mercury-oci"
-        self.assertIn(["podman", "save", "--format", "oci-dir", "-o", str(oci), "--", self.image],
-                      self.commands)
-
-    def test_unmounts_and_cleans_up_after_squashfs_error(self):
-        self.fail_command = "mksquashfs"
-        with self.assertRaises(subprocess.CalledProcessError):
-            self.build()
-        self.assertEqual(self.commands[-1], self.expected_umount)
-        self.assertEqual(self.output.read_bytes(), b"previous ISO")
-        self.assertFalse(self.partial.exists())
-        self.assertEqual(list(self.workdir.iterdir()), [])
-
-    def test_unmounts_when_kernel_is_missing(self):
-        (self.root / "usr/lib/modules/1.2.3/vmlinuz").unlink()
-        with self.assertRaisesRegex(ValueError, "Missing kernel boot file"):
-            self.build()
-        self.assertEqual(self.commands, [self.expected_mount, self.expected_umount])
-        self.assertEqual(self.output.read_bytes(), b"previous ISO")
-        self.assertFalse(self.partial.exists())
-
     def test_preserves_output_and_removes_partial_iso_after_xorriso_error(self):
+        self.output.write_bytes(b"previous ISO")
+        self.workdir.mkdir()
         self.fail_command = "xorriso"
         with self.assertRaises(subprocess.CalledProcessError):
-            self.build()
-        self.assertEqual(self.commands[-2], self.expected_umount)
+            iso.pack_iso_from_root(self.root, self.workdir, self.output, label="TEST-LIVE")
         self.assertEqual(self.output.read_bytes(), b"previous ISO")
         self.assertFalse(self.partial.exists())
 
-    def test_preflight_lists_all_missing_tools(self):
-        with patch.object(iso.shutil, "which", return_value=None):
-            with self.assertRaises(ValueError) as error:
-                iso.build_iso(self.image, self.output, tools="host")
-        for name in ("podman", "mksquashfs", "xorriso", "mmd", "mcopy", "mkfs.vfat", "mkfs.fat"):
-            self.assertIn(name, str(error.exception))
-        self.assertEqual(self.commands, [])
-
-    def test_auto_mode_uses_tools_container_when_host_pack_tools_missing(self):
-        def which_podman_only(command):
-            return f"/bin/{command}" if command in {"podman", "skopeo"} else None
-
+    def test_build_iso_always_uses_tools_container(self):
         calls = []
 
         def fake_run(argv, **kwargs):
@@ -320,11 +258,11 @@ class BuildIsoTests(unittest.TestCase):
                 )
             return subprocess.CompletedProcess(argv, 0)
 
-        with patch.object(iso.shutil, "which", side_effect=which_podman_only), \
+        with patch.object(iso.shutil, "which", side_effect=lambda c: f"/bin/{c}" if c in {"podman", "skopeo"} else None), \
                 patch.object(iso.subprocess, "run", side_effect=fake_run):
             result = iso.build_iso(
                 self.image, self.output, label="TEST-LIVE",
-                compression_level=9, workdir=self.workdir, tools="auto",
+                compression_level=9, workdir=self.workdir,
             )
         self.assertEqual(result, self.output)
         self.assertEqual(calls[0][0], ["podman", "image", "exists", "--", self.image])
@@ -337,6 +275,11 @@ class BuildIsoTests(unittest.TestCase):
         self.assertIn(f"type=image,src={self.image},dst=/mnt/root", run_cmd)
         self.assertIn("--in-container", run_cmd)
         self.assertIn(iso.DEFAULT_TOOLS_IMAGE, run_cmd)
+
+    def test_build_iso_requires_podman(self):
+        with patch.object(iso.shutil, "which", return_value=None):
+            with self.assertRaisesRegex(ValueError, "podman"):
+                iso.build_iso(self.image, self.output)
 
     def test_pulls_remote_image_when_missing_locally(self):
         calls = []

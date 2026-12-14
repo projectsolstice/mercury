@@ -32,7 +32,7 @@
       // The cosign image `mercury verify` runs on installed systems.
       "customType": "regex",
       "description": "cosign image in the mercury CLI",
-      "managerFilePatterns": ["/^files/system/shared/usr/share/mercury/justfile$/"],
+      "managerFilePatterns": ["/^files/system/usr/share/mercury/justfile$/"],
       "matchStrings": [
         "(?<depName>ghcr\\.io/sigstore/cosign/cosign):(?<currentValue>v[\\d.]+)@(?<currentDigest>sha256:[a-f0-9]{64})"
       ],

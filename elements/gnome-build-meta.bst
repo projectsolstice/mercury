@@ -18,9 +18,6 @@ config:
     # keys, and therefore gbm.gnome.org artifact hits, are unchanged.
     recc: passthrough
     x86_64_v3: false
-    (?):
-    - arch == 'x86_64' and x86_64_v3:
-        x86_64_v3: true
 
   overrides:
     # This along with the patches is required and has to match what gnome-build-meta is using

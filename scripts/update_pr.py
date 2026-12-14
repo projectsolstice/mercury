@@ -17,8 +17,7 @@ BOT_NAME = "github-actions[bot]"
 BOT_EMAIL = "41898282+github-actions[bot]@users.noreply.github.com"
 LABELS = {
     "dependencies": ("0366d6", "Dependency updates"),
-    "build": ("5319e7", "Run the full image build and boot test"),
-    "automerge": ("0e8a16", "Merged automatically once the build and boot test pass"),
+    "build": ("5319e7", "Run the full image build and install test"),
 }
 
 
@@ -131,17 +130,23 @@ def publish(report: dict, base: str, run_url: str, policy: sources.Policy | None
 
     majors = [u["element"] for u in report["updates"] if u.get("major")]
     automerge = settings.automerge and not majors
-    labels = ["dependencies", "build"] + (["automerge"] if automerge else [])
+    labels = ["dependencies", "build"]
     ensure_labels(labels)
     pr_title, pr_body = title(report, settings.title), body(report, group, automerge, run_url, majors)
     if existing:
         gh("pr", "edit", existing, "--title", pr_title, "--body-file", "-",
            *[a for name in labels for a in ("--add-label", name)], input=pr_body)
+        pr_ref = existing
         print(f"Updated #{existing}")
     else:
         url = gh("pr", "create", "--base", base, "--head", branch, "--title", pr_title,
                  "--body-file", "-", *[a for name in labels for a in ("--label", name)], input=pr_body)
+        pr_ref = url
         print(f"Opened {url}")
+    if automerge:
+        gh("pr", "merge", pr_ref, "--auto", "--rebase", "--delete-branch")
+    elif existing:
+        run("gh", "pr", "merge", existing, "--disable-auto", check=False)
     return 0
 
 

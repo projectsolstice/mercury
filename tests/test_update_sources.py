@@ -467,15 +467,6 @@ class WorkflowTests(unittest.TestCase):
         self.assertEqual(groups, list(updater.load_policy().groups))
         self.assertIn("${{ fromJSON(needs.plan.outputs.groups) }}", text)
 
-    def test_automerge_requires_the_boot_tested_image_and_validate(self):
-        text = (REPOSITORY / ".github/workflows/update-automerge.yml").read_text()
-        self.assertIn('select(.name == "image")', text)
-        self.assertIn("for check in validate zizmor", text)
-        self.assertIn('app/mercury-updates', text)
-        self.assertIn("41898282+github-actions[bot]@users.noreply.github.com", text)
-        self.assertIn("--match-head-commit", text)
-        self.assertIn("any(.labels[]; .name == \"automerge\")", text)
-
     def test_build_workflow_does_not_use_pat(self):
         text = (REPOSITORY / ".github/workflows/build.yml").read_text()
         self.assertNotIn("CACHE_CLEANUP_TOKEN", text)

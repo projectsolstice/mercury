@@ -2,7 +2,7 @@ kind: manual
 
 sources:
 - kind: local
-  path: files/system/desktop
+  path: files/system
   directory: overlay
 
 build-depends:
@@ -15,6 +15,8 @@ variables:
 config:
   install-commands:
   - cp -rT overlay "%{install-root}"
+  # Git stores executable bits and symlinks. Only sudoers needs a custom mode.
+  - chmod 0440 "%{install-root}/etc/sudoers.d/mercury-bootc"
   - |
     wallpaper="$(cat "%{install-root}/usr/share/mercury/triton/default-wallpaper")"
     test -f "%{install-root}${wallpaper}"

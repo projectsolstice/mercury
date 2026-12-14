@@ -12,9 +12,9 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
-LIBEXEC = REPO_ROOT / "files/system/shared/usr/libexec/mercury"
-POLKIT_ACTIONS = REPO_ROOT / "files/system/shared/usr/share/polkit-1/actions"
-POLKIT_RULES = REPO_ROOT / "files/system/shared/usr/share/polkit-1/rules.d"
+LIBEXEC = REPO_ROOT / "files/system/usr/libexec/mercury"
+POLKIT_ACTIONS = REPO_ROOT / "files/system/usr/share/polkit-1/actions"
+POLKIT_RULES = REPO_ROOT / "files/system/usr/share/polkit-1/rules.d"
 
 
 def _load_script(name: str):
@@ -266,10 +266,10 @@ class TestStaticConfigInvariants(unittest.TestCase):
         self.assertIn("unknown enroll option: --definitely-unknown", proc.stderr)
 
     def test_triton_oobe_and_live_installer_wiring(self) -> None:
-        text = (REPO_ROOT / "files/system/shared/usr/share/mercury/greetd/triton-oobe-niri.kdl").read_text()
+        text = (REPO_ROOT / "files/system/usr/share/mercury/greetd/triton-oobe-niri.kdl").read_text()
         for needle in ("spawn-sh-at-startup", "/usr/bin/triton oobe", "systemd-cat -t mercury-oobe"):
             self.assertIn(needle, text)
-        desktop_root = REPO_ROOT / "files/system/desktop"
+        desktop_root = REPO_ROOT / "files/system"
         unit = (desktop_root / "usr/lib/systemd/user/mercury-live-installer.service").read_text()
         self.assertIn("ConditionKernelCommandLine=mercury.live=1", unit)
         self.assertIn("ExecStart=/usr/bin/triton installer", unit)
@@ -279,7 +279,7 @@ class TestStaticConfigInvariants(unittest.TestCase):
 
     def test_homed_pam_and_polkit_invariants(self) -> None:
         self.assertIn("DefaultStorage=subvolume",
-                      (REPO_ROOT / "files/system/shared/usr/lib/systemd/homed.conf.d/10-mercury.conf").read_text())
+                      (REPO_ROOT / "files/system/usr/lib/systemd/homed.conf.d/10-mercury.conf").read_text())
         greetd_bst = (REPO_ROOT / "elements/desktop/greetd.bst").read_text()
         self.assertIn('command = "/usr/libexec/mercury/greetd-session"', greetd_bst)
         self.assertLess(greetd_bst.index("-session   optional   pam_systemd_home.so"),

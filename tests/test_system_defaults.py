@@ -16,32 +16,32 @@ ROOT = Path(__file__).resolve().parents[1]
 
 class SystemDefaultsTests(unittest.TestCase):
     def test_nix_mount_avoids_local_fs_ordering_cycle(self):
-        text = (ROOT / "files/system/shared/usr/lib/systemd/system/nix.mount").read_text()
+        text = (ROOT / "files/system/usr/lib/systemd/system/nix.mount").read_text()
         self.assertIn("DefaultDependencies=no", text)
         self.assertIn("After=systemd-tmpfiles-setup.service", text)
         self.assertIn("Before=systemd-user-sessions.service umount.target", text)
         self.assertIn("Conflicts=umount.target", text)
 
     def test_flatpak_preinstall_adds_flathub_before_preinstall(self):
-        text = (ROOT / "files/system/shared/usr/libexec/mercury/flatpak-preinstall").read_text()
+        text = (ROOT / "files/system/usr/libexec/mercury/flatpak-preinstall").read_text()
         add_idx = text.index("flatpak remote-add --system --if-not-exists flathub")
         preinstall_idx = text.index("flatpak preinstall --system -y --noninteractive")
         self.assertLess(add_idx, preinstall_idx)
         apps = configparser.ConfigParser()
-        apps.read(ROOT / "files/system/shared/usr/share/flatpak/preinstall.d/mercury.preinstall")
+        apps.read(ROOT / "files/system/usr/share/flatpak/preinstall.d/mercury.preinstall")
         self.assertEqual(apps["Flatpak Preinstall io.github.kolunmi.Bazaar"]["Branch"], "stable")
 
     def test_oo7_daemon_enabled_in_user_default_target(self):
-        link = ROOT / "files/system/shared/usr/lib/systemd/user/default.target.wants/oo7-daemon.service"
+        link = ROOT / "files/system/usr/lib/systemd/user/default.target.wants/oo7-daemon.service"
         self.assertEqual(link.readlink(), Path("../oo7-daemon.service"))
 
     def test_zram_setup_avoids_external_awk(self):
-        text = (ROOT / "files/system/shared/usr/libexec/mercury/zram-setup").read_text()
+        text = (ROOT / "files/system/usr/libexec/mercury/zram-setup").read_text()
         self.assertNotIn("awk", text)
         self.assertIn("MemTotal:", text)
 
     def test_seatd_disabled_by_preset(self):
-        text = (ROOT / "files/system/shared/usr/lib/systemd/system-preset/80-mercury-seatd.preset").read_text()
+        text = (ROOT / "files/system/usr/lib/systemd/system-preset/80-mercury-seatd.preset").read_text()
         self.assertEqual(text.strip(), "disable seatd.service")
 
     def test_ydotool_udev_rule_runs_before_73_seat_late(self):
@@ -64,11 +64,11 @@ class SystemDefaultsTests(unittest.TestCase):
         self.assertIn("d /var/lib/triton-greeter 2775 root wheel -", greetd)
 
     def test_ghostty_and_flatpak_dynamic_theme_defaults(self):
-        ghostty = (ROOT / "files/system/desktop/usr/share/mercury/ghostty/base.conf").read_text()
+        ghostty = (ROOT / "files/system/usr/share/mercury/ghostty/base.conf").read_text()
         self.assertIn("theme = triton", ghostty.splitlines())
-        seed = ROOT / "files/system/desktop/usr/share/user-tmpfiles.d/mercury-ghostty.conf"
+        seed = ROOT / "files/system/usr/share/user-tmpfiles.d/mercury-ghostty.conf"
         self.assertIn("C %h/.config/ghostty/config 0644 - - - /etc/skel/.config/ghostty/config", seed.read_text())
-        flatpak = (ROOT / "files/system/desktop/usr/share/mercury/flatpak-overrides/global").read_text()
+        flatpak = (ROOT / "files/system/usr/share/mercury/flatpak-overrides/global").read_text()
         self.assertIn("xdg-config/kdeglobals:ro", flatpak)
 
     def test_etc_shells_includes_usr_bin_bash_and_fish(self):
@@ -82,11 +82,11 @@ class SystemDefaultsTests(unittest.TestCase):
     def test_fish_is_packaged_and_default_user_shell(self):
         deps = (ROOT / "elements/deps.bst").read_text()
         self.assertIn("gnome-build-meta.bst:freedesktop-sdk-extra.bst:components/fish.bst", deps)
-        useradd = (ROOT / "files/system/shared/etc/default/useradd").read_text()
+        useradd = (ROOT / "files/system/etc/default/useradd").read_text()
         self.assertIn("SHELL=/usr/bin/fish", useradd)
 
     def test_space_wallpapers_and_triton_default_wiring(self):
-        bg_dir = ROOT / "files/system/desktop/usr/share/backgrounds/mercury"
+        bg_dir = ROOT / "files/system/usr/share/backgrounds/mercury"
         share = bg_dir.parent.parent
         labels = json.loads((bg_dir / "credits.json").read_text())
         credits = (share / "licenses/mercury-wallpapers/LICENSE.txt").read_text()
@@ -107,52 +107,52 @@ class SystemDefaultsTests(unittest.TestCase):
 
         expected_path = "/usr/share/backgrounds/mercury/cosmic-cliffs.jpg"
         self.assertEqual(
-            (ROOT / "files/system/desktop/usr/share/mercury/triton/default-wallpaper").read_text().strip(),
+            (ROOT / "files/system/usr/share/mercury/triton/default-wallpaper").read_text().strip(),
             expected_path,
         )
-        overlay = (ROOT / "elements/system/overlay-desktop.bst").read_text()
+        overlay = (ROOT / "elements/system/overlay.bst").read_text()
         self.assertIn("/usr/share/mercury/triton/default-wallpaper", overlay)
         self.assertIn("/etc/skel/.local/state/triton/wallpaper", overlay)
         self.assertIn("L /var/lib/triton-greeter/wallpaper - - - - %s", overlay)
 
         user_tmpfiles = (
-            ROOT / "files/system/desktop/usr/share/user-tmpfiles.d/mercury-wallpaper.conf"
+            ROOT / "files/system/usr/share/user-tmpfiles.d/mercury-wallpaper.conf"
         ).read_text()
         self.assertIn("C %S/triton/wallpaper", user_tmpfiles)
         self.assertIn("/usr/share/mercury/triton/default-wallpaper", user_tmpfiles)
 
     def test_podman_skips_system_users(self):
-        units = ROOT / "files/system/shared/usr/lib/systemd/user"
+        units = ROOT / "files/system/usr/lib/systemd/user"
         for unit in ("podman.service", "podman.socket"):
             dropin = units / f"{unit}.d/10-mercury.conf"
             self.assertIn("ConditionUser=!@system", dropin.read_text().splitlines())
 
     def test_shell_configs_syntax_and_tool_hooks(self):
         bash_files = [
-            ROOT / "files/system/shared/etc/profile",
-            ROOT / "files/system/shared/etc/bashrc",
-            ROOT / "files/system/shared/usr/share/mercury/shell/path.sh",
-            ROOT / "files/system/shared/usr/share/mercury/shell/interactive.sh",
-            ROOT / "files/system/shared/usr/share/mercury/shell/bashrc",
-            ROOT / "files/system/shared/etc/skel/.profile",
-            ROOT / "files/system/shared/etc/skel/.bashrc",
-            ROOT / "files/system/shared/usr/libexec/mercury/kuiper-preinstall",
+            ROOT / "files/system/etc/profile",
+            ROOT / "files/system/etc/bashrc",
+            ROOT / "files/system/usr/share/mercury/shell/path.sh",
+            ROOT / "files/system/usr/share/mercury/shell/interactive.sh",
+            ROOT / "files/system/usr/share/mercury/shell/bashrc",
+            ROOT / "files/system/etc/skel/.profile",
+            ROOT / "files/system/etc/skel/.bashrc",
+            ROOT / "files/system/usr/libexec/mercury/kuiper-preinstall",
         ]
         for path in bash_files:
             with self.subTest(path=path):
                 subprocess.run(["bash", "-n", str(path)], check=True)
 
         for posix_path in (
-            ROOT / "files/system/shared/etc/profile",
-            ROOT / "files/system/shared/etc/skel/.profile",
-            ROOT / "files/system/shared/usr/share/mercury/shell/path.sh",
-            ROOT / "files/system/shared/usr/share/mercury/shell/interactive.sh",
+            ROOT / "files/system/etc/profile",
+            ROOT / "files/system/etc/skel/.profile",
+            ROOT / "files/system/usr/share/mercury/shell/path.sh",
+            ROOT / "files/system/usr/share/mercury/shell/interactive.sh",
         ):
             subprocess.run(["sh", "-n", str(posix_path)], check=True)
 
         fish_files = [
-            ROOT / "files/system/shared/usr/share/fish/vendor_conf.d/zz-mercury.fish",
-            ROOT / "files/system/shared/etc/skel/.config/fish/config.fish",
+            ROOT / "files/system/usr/share/fish/vendor_conf.d/zz-mercury.fish",
+            ROOT / "files/system/etc/skel/.config/fish/config.fish",
         ]
         if shutil.which("fish"):
             for path in fish_files:
@@ -161,10 +161,10 @@ class SystemDefaultsTests(unittest.TestCase):
 
         fish_conf = fish_files[0].read_text()
         shared_interactive = (
-            ROOT / "files/system/shared/usr/share/mercury/shell/interactive.sh"
+            ROOT / "files/system/usr/share/mercury/shell/interactive.sh"
         ).read_text()
-        bash_conf = (ROOT / "files/system/shared/usr/share/mercury/shell/bashrc").read_text()
-        zsh_conf = (ROOT / "files/system/shared/usr/share/mercury/shell/zshrc").read_text()
+        bash_conf = (ROOT / "files/system/usr/share/mercury/shell/bashrc").read_text()
+        zsh_conf = (ROOT / "files/system/usr/share/mercury/shell/zshrc").read_text()
 
         for tool in ("starship", "zoxide", "atuin", "eza", "mise"):
             self.assertIn(tool, fish_conf)
@@ -182,17 +182,17 @@ class SystemDefaultsTests(unittest.TestCase):
         self.assertIn("/usr/share/mercury/shell/interactive.sh zsh", zsh_conf)
 
         # Ensure skel, /etc, and user-tmpfiles.d wire shared configs cleanly
-        profile = (ROOT / "files/system/shared/etc/profile").read_text()
+        profile = (ROOT / "files/system/etc/profile").read_text()
         self.assertIn("/usr/share/mercury/shell/path.sh", profile)
         self.assertIn(". /etc/bashrc", profile)
-        self.assertIn("/usr/share/mercury/shell/bashrc", (ROOT / "files/system/shared/etc/bashrc").read_text())
-        self.assertIn("/etc/bashrc", (ROOT / "files/system/shared/etc/skel/.bashrc").read_text())
-        self.assertIn("/usr/share/mercury/shell/zshrc", (ROOT / "files/system/shared/etc/zshrc").read_text())
-        self.assertIn("/usr/share/mercury/shell/zshrc", (ROOT / "files/system/shared/etc/skel/.zshrc").read_text())
-        self.assertIn("/etc/profile.d/kuiper.sh", (ROOT / "files/system/shared/etc/zprofile").read_text())
+        self.assertIn("/usr/share/mercury/shell/bashrc", (ROOT / "files/system/etc/bashrc").read_text())
+        self.assertIn("/etc/bashrc", (ROOT / "files/system/etc/skel/.bashrc").read_text())
+        self.assertIn("/usr/share/mercury/shell/zshrc", (ROOT / "files/system/etc/zshrc").read_text())
+        self.assertIn("/usr/share/mercury/shell/zshrc", (ROOT / "files/system/etc/skel/.zshrc").read_text())
+        self.assertIn("/etc/profile.d/kuiper.sh", (ROOT / "files/system/etc/zprofile").read_text())
 
         shell_tmpfiles = (
-            ROOT / "files/system/shared/usr/share/user-tmpfiles.d/mercury-shell.conf"
+            ROOT / "files/system/usr/share/user-tmpfiles.d/mercury-shell.conf"
         ).read_text()
         for entry in (
             "C %h/.profile 0644 - - - /etc/skel/.profile",
@@ -210,25 +210,25 @@ class SystemDefaultsTests(unittest.TestCase):
 
     def test_kuiper_preinstall_manifest_units_and_overlay(self):
         manifest = tomllib.loads(
-            (ROOT / "files/system/shared/usr/share/kuiper/preinstall.d/mercury.toml").read_text()
+            (ROOT / "files/system/usr/share/kuiper/preinstall.d/mercury.toml").read_text()
         )
         self.assertEqual(manifest.get("packages"), ["starship", "atuin", "zoxide", "eza"])
 
-        user = ROOT / "files/system/shared/usr/lib/systemd/user"
+        user = ROOT / "files/system/usr/lib/systemd/user"
         self.assertTrue((user / "timers.target.wants/mercury-kuiper-preinstall.timer").is_file())
 
         service = (
-            ROOT / "files/system/shared/usr/lib/systemd/user/mercury-kuiper-preinstall.service"
+            ROOT / "files/system/usr/lib/systemd/user/mercury-kuiper-preinstall.service"
         ).read_text()
         timer = (
-            ROOT / "files/system/shared/usr/lib/systemd/user/mercury-kuiper-preinstall.timer"
+            ROOT / "files/system/usr/lib/systemd/user/mercury-kuiper-preinstall.timer"
         ).read_text()
         for unit in (service, timer):
             self.assertIn("ConditionUser=!@system", unit)
             self.assertIn("ConditionKernelCommandLine=!mercury.live=1", unit)
 
     def test_kuiper_preinstall_helper_behavior(self):
-        helper = ROOT / "files/system/shared/usr/libexec/mercury/kuiper-preinstall"
+        helper = ROOT / "files/system/usr/libexec/mercury/kuiper-preinstall"
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
             fake_bin = root / "bin"
@@ -305,18 +305,18 @@ exit 0
             self.assertEqual(len(notify_log.read_text().splitlines()), 2)
 
     def test_default_adwaita_cursor_theme(self):
-        index = (ROOT / "files/system/desktop/usr/share/icons/default/index.theme").read_text()
+        index = (ROOT / "files/system/usr/share/icons/default/index.theme").read_text()
         self.assertIn("Inherits=Adwaita", index)
-        gtk3 = (ROOT / "files/system/desktop/etc/gtk-3.0/settings.ini").read_text()
+        gtk3 = (ROOT / "files/system/etc/gtk-3.0/settings.ini").read_text()
         self.assertIn("gtk-cursor-theme-name=Adwaita", gtk3)
         gschema = (
-            ROOT / "files/system/desktop/usr/share/glib-2.0/schemas/zz0-mercury-theme.gschema.override"
+            ROOT / "files/system/usr/share/glib-2.0/schemas/zz0-mercury-theme.gschema.override"
         ).read_text()
         self.assertIn("cursor-theme='Adwaita'", gschema)
 
     def test_plymouth_silent_boot_wiring(self):
         kargs_cfg = tomllib.loads(
-            (ROOT / "files/system/shared/usr/lib/bootc/kargs.d/10-mercury.toml").read_text()
+            (ROOT / "files/system/usr/lib/bootc/kargs.d/10-mercury.toml").read_text()
         )
         kargs = kargs_cfg.get("kargs")
         self.assertEqual(
@@ -355,7 +355,7 @@ exit 0
         self.assertIn("+    install_file /usr/share/plymouth/themes/spinner/spinner.plymouth", patch_text)
 
         oobe_service = (
-            ROOT / "files/system/shared/usr/lib/systemd/system/mercury-oobe-state.service"
+            ROOT / "files/system/usr/lib/systemd/system/mercury-oobe-state.service"
         ).read_text()
         self.assertIn("Before=plymouth-quit.service greetd.service", oobe_service)
 
@@ -375,7 +375,7 @@ exit 0
             self.assertIn(elem, core_apps)
 
         mimeapps = (
-            ROOT / "files/system/desktop/usr/share/applications/mimeapps.list"
+            ROOT / "files/system/usr/share/applications/mimeapps.list"
         ).read_text()
         self.assertIn("inode/directory=org.gnome.Nautilus.desktop", mimeapps)
         self.assertIn("text/plain=org.gnome.TextEditor.desktop", mimeapps)
@@ -384,26 +384,26 @@ exit 0
         self.assertIn("audio/ogg=org.gnome.Decibels.desktop", mimeapps)
 
         preinstall = (
-            ROOT / "files/system/shared/usr/share/flatpak/preinstall.d/mercury.preinstall"
+            ROOT / "files/system/usr/share/flatpak/preinstall.d/mercury.preinstall"
         ).read_text()
         self.assertIn("[Flatpak Preinstall org.gnome.Decibels]", preinstall)
 
     def test_flatpak_preinstall_units_and_dispatcher(self):
         service = (
-            ROOT / "files/system/shared/usr/lib/systemd/system/mercury-flatpak-preinstall.service"
+            ROOT / "files/system/usr/lib/systemd/system/mercury-flatpak-preinstall.service"
         ).read_text()
         self.assertIn("ConditionKernelCommandLine=!mercury.live=1", service)
         self.assertNotIn("ConditionACPower=true", service)
 
         timer = (
-            ROOT / "files/system/shared/usr/lib/systemd/system/mercury-flatpak-preinstall.timer"
+            ROOT / "files/system/usr/lib/systemd/system/mercury-flatpak-preinstall.timer"
         ).read_text()
         self.assertIn("OnBootSec=30s", timer)
         self.assertIn("OnUnitInactiveSec=5min", timer)
 
         dispatcher = (
             ROOT
-            / "files/system/shared/usr/lib/NetworkManager/dispatcher.d/90-mercury-flatpak-preinstall"
+            / "files/system/usr/lib/NetworkManager/dispatcher.d/90-mercury-flatpak-preinstall"
         )
         self.assertTrue(os.access(dispatcher, os.X_OK))
         subprocess.run(["bash", "-n", str(dispatcher)], check=True)
@@ -488,28 +488,28 @@ exit 0
 
     def test_power_and_sleep_hibernation_defaults(self):
         kargs = tomllib.loads(
-            (ROOT / "files/system/shared/usr/lib/bootc/kargs.d/10-mercury.toml").read_text()
+            (ROOT / "files/system/usr/lib/bootc/kargs.d/10-mercury.toml").read_text()
         )
         self.assertIn("nmi_watchdog=0", kargs["kargs"])
 
-        sysctl = (ROOT / "files/system/shared/usr/lib/sysctl.d/90-mercury-power.conf").read_text()
+        sysctl = (ROOT / "files/system/usr/lib/sysctl.d/90-mercury-power.conf").read_text()
         self.assertIn("kernel.nmi_watchdog = 0", sysctl)
         self.assertIn("vm.dirty_writeback_centisecs = 1500", sysctl)
 
         modprobe = (
-            ROOT / "files/system/shared/usr/lib/modprobe.d/90-mercury-power.conf"
+            ROOT / "files/system/usr/lib/modprobe.d/90-mercury-power.conf"
         ).read_text()
         self.assertIn("options snd_hda_intel power_save=1 power_save_controller=Y", modprobe)
         self.assertIn("options iwlwifi power_save=1 uapsd_disable=0", modprobe)
 
         nm = (
-            ROOT / "files/system/shared/usr/lib/NetworkManager/conf.d/20-mercury-powersave.conf"
+            ROOT / "files/system/usr/lib/NetworkManager/conf.d/20-mercury-powersave.conf"
         ).read_text()
         self.assertIn("wifi.powersave=3", nm)
         self.assertIn("ethernet.wake-on-lan=1", nm)
 
         udev = (
-            ROOT / "files/system/shared/usr/lib/udev/rules.d/80-mercury-power.rules"
+            ROOT / "files/system/usr/lib/udev/rules.d/80-mercury-power.rules"
         ).read_text()
         self.assertNotIn('SUBSYSTEM=="usb"', udev)
         self.assertIn('SUBSYSTEM=="pci"', udev)
@@ -517,12 +517,12 @@ exit 0
 
         link = (
             ROOT
-            / "files/system/shared/usr/lib/systemd/system/multi-user.target.wants/mercury-power-tune.service"
+            / "files/system/usr/lib/systemd/system/multi-user.target.wants/mercury-power-tune.service"
         )
         self.assertEqual(link.readlink(), Path("../mercury-power-tune.service"))
 
         sleep = (
-            ROOT / "files/system/shared/usr/lib/systemd/sleep.conf.d/50-mercury-sleep.conf"
+            ROOT / "files/system/usr/lib/systemd/sleep.conf.d/50-mercury-sleep.conf"
         ).read_text()
         self.assertIn("AllowSuspendThenHibernate=yes", sleep)
         self.assertIn("HibernateDelaySec=2h", sleep)
@@ -530,7 +530,7 @@ exit 0
         self.assertIn("SuspendEstimationSec=60min", sleep)
 
         logind = (
-            ROOT / "files/system/shared/usr/lib/systemd/logind.conf.d/50-mercury-power.conf"
+            ROOT / "files/system/usr/lib/systemd/logind.conf.d/50-mercury-power.conf"
         ).read_text()
         self.assertIn("SleepOperation=suspend-then-hibernate suspend", logind)
         self.assertIn("HandleLidSwitch=sleep", logind)
@@ -538,17 +538,17 @@ exit 0
 
         bootc_upd = (
             ROOT
-            / "files/system/shared/usr/lib/systemd/system/bootc-fetch-apply-updates.service.d/10-mercury.conf"
+            / "files/system/usr/lib/systemd/system/bootc-fetch-apply-updates.service.d/10-mercury.conf"
         ).read_text()
         self.assertIn("ConditionACPower=true", bootc_upd)
 
         journald = (
-            ROOT / "files/system/shared/usr/lib/systemd/journald.conf.d/50-mercury.conf"
+            ROOT / "files/system/usr/lib/systemd/journald.conf.d/50-mercury.conf"
         ).read_text()
         self.assertIn("SyncIntervalSec=15m", journald)
 
     def test_power_tune_switches_between_battery_and_ac(self):
-        script = ROOT / "files/system/shared/usr/libexec/mercury/power-tune"
+        script = ROOT / "files/system/usr/libexec/mercury/power-tune"
         self.assertTrue(os.access(script, os.X_OK))
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
