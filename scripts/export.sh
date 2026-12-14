@@ -119,12 +119,10 @@ $SUDO_CMD chmod 0700 "$scratch"
 bundle="$PWD/$scratch/bundle"
 # Must be a non-hardlinked checkout so chown, chmod, and os-release edits don't touch BST's cache.
 date_tag=$(date -u +%Y%m%d)
-echo "==> Restoring rootfs metadata..."
-$SUDO_CMD python3 -I scripts/image_rootfs.py restore "$bundle" "$date_tag"
-echo "==> Labeling rootfs components for Chunkah..."
+echo "==> Restoring rootfs metadata and Chunkah component labels..."
 # Chunkah preserves user.component / user.update-interval xattrs in the OCI
 # layers, so they must be present before ukify computes the composefs digest.
-$SUDO_CMD python3 -I scripts/image_rootfs.py label "$bundle"
+$SUDO_CMD python3 -I scripts/image_rootfs.py restore "$bundle" "$date_tag"
 
 build_uki() {
     local work=$1

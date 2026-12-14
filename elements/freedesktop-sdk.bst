@@ -14,8 +14,6 @@ config:
     target_arch: '%{arch}'
     x86_64_v3: false
     (?):
-    - arch == 'x86_64' and x86_64_v3:
-        x86_64_v3: true
     - arch == 'x86_64':
         bootstrap_build_arch: 'x86_64'
     - arch == 'aarch64':

@@ -8,9 +8,8 @@ from buildstream.storage.directory import FileType
 
 _INTERVAL_HINTS = (
     ("mercury/", "weekly"),
-    ("gnome/gnome-shell", "weekly"),
-    ("gnome/mutter", "weekly"),
-    ("gnome/gdm", "weekly"),
+    ("desktop/", "weekly"),
+    ("system/", "weekly"),
     ("gnome/nautilus", "weekly"),
 )
 _FALLBACK = ("mercury.integration", "monthly")

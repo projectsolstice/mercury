@@ -5,9 +5,9 @@ name: Update Sources
 # everything outside .bst files.
 #
 # The PRs are opened with a GitHub App token so that Validate and the full
-# build + boot test run on them (a GITHUB_TOKEN push or PR starts no
-# workflows). Groups with `automerge = true` are merged by
-# update-automerge.yml once those pass.
+# build + install test run on them (a GITHUB_TOKEN push or PR starts no
+# workflows). Groups with `automerge = true` enable native GitHub auto-merge
+# (`gh pr merge --auto --rebase`) and merge once required main checks pass.
 #
 # OWNER SETUP: configure the updates GitHub App at organization or repository
 # level (Contents, Pull requests and Issues read/write) via UPDATES_APP_CLIENT_ID

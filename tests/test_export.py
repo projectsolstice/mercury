@@ -114,8 +114,7 @@ class ExportTests(unittest.TestCase):
             if failure:
                 self.assertNotIn("tag final", calls)
             else:
-                self.assertLess(calls.index(" restore "), calls.index(" label "))
-                self.assertLess(calls.index(" label "), calls.index("bootc container ukify"))
+                self.assertLess(calls.index(" restore "), calls.index("bootc container ukify"))
                 self.assertLess(calls.index("bootc container ukify"), calls.index(" label --uki-only "))
                 self.assertLess(calls.index(" label --uki-only "), calls.index("chunkah:test"))
                 self.assertLess(calls.index(" verify "), calls.rindex("compute-composefs-digest"))

@@ -265,11 +265,12 @@ def main():
             os.chdir("/")
             label(Path("/"), owners, uki_only=args.uki_only)
     else:
-        with (args.bundle / "metadata.jsonl").open() as metadata:
+        with (args.bundle / "metadata.jsonl").open() as metadata, \
+             (args.bundle / "ownership.tsv").open() as owners:
             # Contain absolute symlinks within the disposable rootfs.
             os.chroot(args.bundle / "rootfs")
             os.chdir("/")
-            restore(Path("/"), metadata, None, args.version)
+            restore(Path("/"), metadata, owners, args.version)
 
 
 if __name__ == "__main__":

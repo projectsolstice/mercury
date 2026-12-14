@@ -15,7 +15,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 SCRIPT = (Path(__file__).resolve().parents[1]
-          / "files/system/shared/usr/libexec/mercury/mercury-install")
+          / "files/system/usr/libexec/mercury/mercury-install")
 loader = SourceFileLoader("mercury_install", str(SCRIPT))
 installer = module_from_spec(spec_from_loader(loader.name, loader))
 loader.exec_module(installer)

@@ -13,7 +13,7 @@ Workflow YAML in `.github/workflows/` is authoritative (mapped in [`docs/ci.md`]
 - **GHCR artifact cache proxy**: `just cache-proxy` runs `scripts/bst_ghcr_cache.py` on localhost (Remote Asset + CAS over gRPC), storing one zstd pack per artifact in `ghcr.io/projectsolstice/mercury-bst-cache`. It pulls lazily, skips artifacts served by `gbm.gnome.org` / `cache.freedesktop-sdk.io`, and refuses all source pushes. Never push while `MERCURY_SECURE_BOOT_KEY` is staged.
 - **Upstream pin freshness**: `gbm.gnome.org` only retains recent `gnome-51` artifacts. Keep `gnome-build-meta.bst` near branch tip so upstream hits stay high.
 - **PR gates**: Same-repo PRs labeled `build` run `build.yml` with throw-away ephemeral signing keys on a read-only cache (never access production secrets, never push/publish). Fork PRs never enter `build.yml`.
-- **Auto-updates**: `update-sources.yml` + `update-automerge.yml` use the updates GitHub App token (`UPDATES_APP_CLIENT_ID` / `UPDATES_APP_PRIVATE_KEY`) so opened PRs trigger workflows and merged PRs publish.
+- **Auto-updates**: `update-sources.yml` uses the updates GitHub App token (`UPDATES_APP_CLIENT_ID` / `UPDATES_APP_PRIVATE_KEY`) so opened PRs trigger workflows and `automerge = true` PRs enable native GitHub auto-merge (`gh pr merge --auto --rebase`).
 
 ## Release & signing invariants
 
@@ -23,10 +23,10 @@ Workflow YAML in `.github/workflows/` is authoritative (mapped in [`docs/ci.md`]
 
 ## On-system `mercury` CLI
 
-- Source: `files/system/shared/usr/share/mercury/justfile` (wrapped by `files/system/shared/usr/bin/mercury`).
+- Source: `files/system/usr/share/mercury/justfile` (wrapped by `files/system/usr/bin/mercury`).
 - Always wrap recipe arguments in `{{ quote(arg) }}` and validate in bash.
 - Fail closed (`[ -t 0 ]`) for interactive/destructive recipes; use `sudo -n` for non-interactive status checks.
-- Test parsing with `just --justfile files/system/shared/usr/share/mercury/justfile --list`.
+- Test parsing with `just --justfile files/system/usr/share/mercury/justfile --list`.
 
 ## Verification
 

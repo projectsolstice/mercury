@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Runtime verification run inside Mercury VMs (install-test and boot-test)."""
+"""Runtime verification run inside Mercury install-test VMs."""
 
 from __future__ import annotations
 
@@ -98,7 +98,10 @@ def _check_homed_lifecycle() -> None:
         _run(["homectl", "remove", "mercurytest"])
 
 
-def build_checks(ephemeral: bool = False) -> list[tuple[str, object]]:
+def build_checks() -> list[tuple[str, object]]:
+    def _cmdline() -> str:
+        return Path("/proc/cmdline").read_text(encoding="utf-8")
+
     checks: list[tuple[str, object]] = [
         ("graphical.target", lambda: _run(["systemctl", "is-active", "graphical.target"])),
         ("greetd", lambda: _run(["systemctl", "is-active", "greetd.service"])),
@@ -111,42 +114,35 @@ def build_checks(ephemeral: bool = False) -> list[tuple[str, object]]:
             ),
         ),
         ("core-apps", lambda: _require_commands(*CORE_APPS)),
+        ("boot-kargs", lambda: _assert_kargs(_cmdline(), REQUIRED_KARGS)),
+        ("composefs-cmdline", lambda: _assert_regex(r"(^| )composefs(\.digest)?=", _cmdline())),
+        ("oobe-active", lambda: _assert_files("/run/mercury/oobe-active")),
+        ("fs-verity-clean", lambda: _assert_no_regex(r"fs-verity.*FILE CORRUPTED", _run(["dmesg"]).stdout)),
     ]
-
-    if not ephemeral:
-        def _cmdline() -> str:
-            return Path("/proc/cmdline").read_text(encoding="utf-8")
-
+    if Path("/usr/lib/bootc/kargs.d/20-lockdown.toml").is_file():
         checks.extend([
-            ("boot-kargs", lambda: _assert_kargs(_cmdline(), REQUIRED_KARGS)),
-            ("composefs-cmdline", lambda: _assert_regex(r"(^| )composefs(\.digest)?=", _cmdline())),
-            ("oobe-active", lambda: _assert_files("/run/mercury/oobe-active")),
-            ("fs-verity-clean", lambda: _assert_no_regex(r"fs-verity.*FILE CORRUPTED", _run(["dmesg"]).stdout)),
+            ("lockdown-cmdline", lambda: _assert_kargs(_cmdline(), ("lockdown=integrity",))),
+            ("lockdown-active", lambda: _assert_contains("[integrity]", Path("/sys/kernel/security/lockdown").read_text(encoding="utf-8"))),
         ])
-        if Path("/usr/lib/bootc/kargs.d/20-lockdown.toml").is_file():
+    if Path("/etc/mercury-expect-secure-boot").is_file():
+        checks.append(("secure-boot-active", _check_secure_boot_active))
+    if Path("/etc/mercury-expect-luks").is_file():
+        checks.append(("luks-root-active", lambda: _assert_block("/dev/mapper/root")))
+    enroll = Path("/etc/mercury-enroll-tpm2-test").is_file()
+    expect_tpm = Path("/etc/mercury-expect-tpm2-unlock").is_file()
+    if enroll or expect_tpm:
+        checks.append(("tpm2-pcr-signature", lambda: _assert_nonempty("/run/systemd/tpm2-pcr-signature.json")))
+        if enroll:
             checks.extend([
-                ("lockdown-cmdline", lambda: _assert_kargs(_cmdline(), ("lockdown=integrity",))),
-                ("lockdown-active", lambda: _assert_contains("[integrity]", Path("/sys/kernel/security/lockdown").read_text(encoding="utf-8"))),
+                ("tpm2-device", lambda: _assert_char("/dev/tpmrm0")),
+                ("tpm2-pcr-pubkey", lambda: _assert_nonempty("/usr/lib/systemd/tpm2-pcr-public-key.pem")),
+                ("tpm2-pcr11-enroll", lambda: _check_tpm2_enroll(_find_luks_dev())),
             ])
-        if Path("/etc/mercury-expect-secure-boot").is_file():
-            checks.append(("secure-boot-active", _check_secure_boot_active))
-        if Path("/etc/mercury-expect-luks").is_file():
-            checks.append(("luks-root-active", lambda: _assert_block("/dev/mapper/root")))
-        enroll = Path("/etc/mercury-enroll-tpm2-test").is_file()
-        expect_tpm = Path("/etc/mercury-expect-tpm2-unlock").is_file()
-        if enroll or expect_tpm:
-            checks.append(("tpm2-pcr-signature", lambda: _assert_nonempty("/run/systemd/tpm2-pcr-signature.json")))
-            if enroll:
-                checks.extend([
-                    ("tpm2-device", lambda: _assert_char("/dev/tpmrm0")),
-                    ("tpm2-pcr-pubkey", lambda: _assert_nonempty("/usr/lib/systemd/tpm2-pcr-public-key.pem")),
-                    ("tpm2-pcr11-enroll", lambda: _check_tpm2_enroll(_find_luks_dev())),
-                ])
-            else:
-                checks.extend([
-                    ("luks-tpm2-token", lambda: _check_luks_tpm2_token(_find_luks_dev())),
-                    ("tpm2-userspace-unseal-blocked", lambda: _check_userspace_unseal_blocked(_find_luks_dev())),
-                ])
+        else:
+            checks.extend([
+                ("luks-tpm2-token", lambda: _check_luks_tpm2_token(_find_luks_dev())),
+                ("tpm2-userspace-unseal-blocked", lambda: _check_userspace_unseal_blocked(_find_luks_dev())),
+            ])
 
     checks.extend([
         ("bootc", lambda: _run(["bootc", "status"])),
@@ -235,9 +231,9 @@ def _assert_no_regex(pattern: str, text: str) -> None:
     assert not re.search(pattern, text), f"unexpected match for {pattern!r}"
 
 
-def verify_guest(*, ephemeral: bool = False) -> tuple[int, int]:
+def verify_guest() -> tuple[int, int]:
     passed = failed = 0
-    for name, fn in build_checks(ephemeral=ephemeral):
+    for name, fn in build_checks():
         try:
             fn()
         except Exception as exc:
@@ -254,15 +250,13 @@ def verify_guest(*, ephemeral: bool = False) -> tuple[int, int]:
     return passed, failed
 
 
-def main(argv: list[str] | None = None) -> int:
-    args = sys.argv[1:] if argv is None else argv
-    ephemeral = "--ephemeral" in args
+def main() -> int:
     print("=== MERCURY_INSTALL_VERIFY_START ===", flush=True)
     for _ in range(15):
         if _run(["pgrep", "-u", "greeter", "-x", "triton"], check=False).returncode == 0:
             break
         time.sleep(1)
-    _, failed = verify_guest(ephemeral=ephemeral)
+    _, failed = verify_guest()
     if failed == 0:
         print("MERCURY_INSTALL_VERIFY_PASS", flush=True)
         return 0

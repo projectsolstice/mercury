@@ -2,7 +2,6 @@
 """Build an offline Mercury live ISO from a local Podman image."""
 
 import argparse
-import concurrent.futures
 from contextlib import contextmanager
 import os
 from pathlib import Path
@@ -12,11 +11,6 @@ import stat
 import subprocess
 import sys
 import tempfile
-
-try:
-    from compression import zstd
-except ImportError:
-    zstd = None
 
 try:
     from scripts.uki_pe import extract_section, find_ukis
@@ -126,7 +120,7 @@ StandardError=journal+console
     if zstd_cli := shutil.which("zstd"):
         return subprocess.run([zstd_cli, "-q", "-3", "-T1", "-c"],
                               input=bytes(archive), stdout=subprocess.PIPE, check=True).stdout
-    return zstd.compress(archive, level=3) if zstd is not None else bytes(archive)
+    return bytes(archive)
 
 
 def render_loader_configs():
@@ -192,30 +186,6 @@ def efi_image_size(payload_bytes):
     return max(64 * MIB, ((payload_bytes + 32 * MIB + align - 1) // align) * align)
 
 
-def missing_pack_tools():
-    missing = [n for n in ("mksquashfs", "xorriso", "mmd", "mcopy") if not shutil.which(n)]
-    if not (shutil.which("mkfs.vfat") or shutil.which("mkfs.fat")):
-        missing.append("mkfs.vfat or mkfs.fat (dosfstools)")
-    return missing
-
-
-def preflight(*, require_sudo=False, require_podman=True, require_pack_tools=True):
-    missing = []
-    if require_podman and not shutil.which("podman"):
-        missing.append("podman")
-    if require_sudo and not shutil.which("sudo"):
-        missing.append("sudo")
-    if require_pack_tools:
-        missing.extend(missing_pack_tools())
-    if missing:
-        raise ValueError("Missing host tools: " + ", ".join(missing) + ". Install the listed tools and retry.")
-    return shutil.which("mkfs.vfat") or shutil.which("mkfs.fat")
-
-
-def resolve_use_container(tools_mode):
-    return True if tools_mode == "container" else False if tools_mode == "host" else bool(missing_pack_tools())
-
-
 def ensure_source_image(image):
     if subprocess.run(["podman", "image", "exists", "--", image], check=False).returncode == 0:
         return
@@ -257,28 +227,6 @@ def scratch_directory(workdir, keep):
             yield Path(scratch)
 
 
-@contextmanager
-def mounted_image(image):
-    mount = subprocess.run(["podman", "image", "mount", "--", image],
-                           check=True, capture_output=True, text=True).stdout.strip()
-    failed = False
-    try:
-        root = Path(mount)
-        if not root.is_absolute():
-            raise ValueError("Podman did not return an absolute image mount path")
-        yield root
-    except BaseException:
-        failed = True
-        raise
-    finally:
-        try:
-            subprocess.run(["podman", "image", "umount", "--", image], check=True)
-        except (OSError, subprocess.CalledProcessError) as error:
-            if not failed:
-                raise
-            print(f"Failed to unmount {image}: {error}", file=sys.stderr)
-
-
 def build_efi_image(path, boot_files, mkfs):
     with path.open("wb") as esp:
         esp.truncate(efi_image_size(sum(s.stat().st_size for s in boot_files.values())))
@@ -297,7 +245,16 @@ def export_oci_dir(image, oci_dir):
         subprocess.run(["podman", "save", "--format", "oci-dir", "-o", str(oci_dir), "--", image], check=True)
 
 
-def _pack_root(root, scratch, iso_root, *, label, compression_level, mkfs, after_efi=None):
+def pack_iso_from_root(root, scratch, output, *, label=DEFAULT_LABEL, compression_level=DEFAULT_COMPRESSION_LEVEL):
+    validate_label(label)
+    if not 1 <= compression_level <= 22:
+        raise ValueError("SquashFS zstd compression level must be between 1 and 22")
+    mkfs = shutil.which("mkfs.vfat") or shutil.which("mkfs.fat")
+    if not mkfs:
+        raise ValueError("Missing mkfs.vfat / mkfs.fat in tools container")
+    root, scratch, output = Path(root), Path(scratch), Path(output).absolute()
+    output.parent.mkdir(parents=True, exist_ok=True)
+    iso_root = scratch / "iso"
     live_os = iso_root / "LiveOS"
     live_os.mkdir(parents=True, exist_ok=True)
     boot_files = kernel_files(root, scratch) | select_efi_bootloaders(root)
@@ -310,24 +267,12 @@ def _pack_root(root, scratch, iso_root, *, label, compression_level, mkfs, after
         p.write_text(cfg, encoding="ascii")
         boot_files[dst] = p
     build_efi_image(iso_root / "efiboot.img", boot_files, mkfs)
-    squashfs_cmd = [
+    subprocess.run([
         "mksquashfs", str(root), str(live_os / "rootfs.squashfs"),
         "-comp", "zstd", "-Xcompression-level", str(compression_level),
         "-noappend", "-wildcards", "-e", "var/cache/*", "tmp/*",
         "run/*", "proc/*", "sys/*", "dev/*",
-    ]
-    if after_efi:
-        with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
-            future = pool.submit(after_efi)
-            try:
-                subprocess.run(squashfs_cmd, check=True)
-            finally:
-                future.result()
-    else:
-        subprocess.run(squashfs_cmd, check=True)
-
-
-def _write_iso(iso_root, output, label):
+    ], check=True)
     tmp = output.with_name(f".{output.name}.tmp.{os.getpid()}")
     tmp.unlink(missing_ok=True)
     try:
@@ -344,54 +289,34 @@ def _write_iso(iso_root, output, label):
     return output
 
 
-def pack_iso_from_root(root, scratch, output, *, label=DEFAULT_LABEL, compression_level=DEFAULT_COMPRESSION_LEVEL, mkfs=None):
-    validate_label(label)
-    if not 1 <= compression_level <= 22:
-        raise ValueError("SquashFS zstd compression level must be between 1 and 22")
-    mkfs = mkfs or preflight(require_podman=False, require_pack_tools=True)
-    root, scratch, output = Path(root), Path(scratch), Path(output).absolute()
-    output.parent.mkdir(parents=True, exist_ok=True)
-    iso_root = scratch / "iso"
-    _pack_root(root, scratch, iso_root, label=label, compression_level=compression_level, mkfs=mkfs)
-    return _write_iso(iso_root, output, label)
-
-
 def build_iso(image=DEFAULT_IMAGE, output="mercury-live.iso", *, label=DEFAULT_LABEL,
               compression_level=DEFAULT_COMPRESSION_LEVEL, workdir=None, keep_workdir=False,
-              tools="auto", tools_image=DEFAULT_TOOLS_IMAGE):
+              tools_image=DEFAULT_TOOLS_IMAGE):
     validate_label(label)
     if not 1 <= compression_level <= 22:
         raise ValueError("SquashFS zstd compression level must be between 1 and 22")
-    use_container = resolve_use_container(tools)
-    mkfs = preflight(require_podman=True, require_pack_tools=not use_container)
+    if not shutil.which("podman"):
+        raise ValueError("Missing host tool: podman")
     ensure_source_image(image)
+    ensure_tools_image(tools_image)
     output = Path(output).absolute()
     output.parent.mkdir(parents=True, exist_ok=True)
 
     with scratch_directory(workdir, keep_workdir) as scratch:
         iso_root = scratch / "iso"
         (iso_root / "LiveOS").mkdir(parents=True, exist_ok=True)
-        oci = iso_root / "mercury-oci"
-
-        if use_container:
-            ensure_tools_image(tools_image)
-            export_oci_dir(image, oci)
-            subprocess.run([
-                "podman", "run", "--rm", "--security-opt", "label=disable",
-                "--mount", f"type=image,src={image},dst=/mnt/root",
-                "-v", f"{Path(__file__).resolve().parent}:/scripts:ro",
-                "-v", f"{scratch}:/work", "-v", f"{output.parent}:/out",
-                tools_image, "python3", "/scripts/build_iso.py", "--in-container",
-                "--root", "/mnt/root", "--scratch", "/work", "--output", f"/out/{output.name}",
-                "--label", label, "--compression-level", str(compression_level),
-            ], check=True)
-            _chown_sudo(output)
-            return output
-
-        with mounted_image(image) as root:
-            _pack_root(root, scratch, iso_root, label=label, compression_level=compression_level,
-                       mkfs=mkfs, after_efi=lambda: export_oci_dir(image, oci))
-        return _write_iso(iso_root, output, label)
+        export_oci_dir(image, iso_root / "mercury-oci")
+        subprocess.run([
+            "podman", "run", "--rm", "--security-opt", "label=disable",
+            "--mount", f"type=image,src={image},dst=/mnt/root",
+            "-v", f"{Path(__file__).resolve().parent}:/scripts:ro",
+            "-v", f"{scratch}:/work", "-v", f"{output.parent}:/out",
+            tools_image, "python3", "/scripts/build_iso.py", "--in-container",
+            "--root", "/mnt/root", "--scratch", "/work", "--output", f"/out/{output.name}",
+            "--label", label, "--compression-level", str(compression_level),
+        ], check=True)
+        _chown_sudo(output)
+        return output
 
 
 def main(argv=None):
@@ -404,7 +329,6 @@ def main(argv=None):
     parser.add_argument("--workdir")
     parser.add_argument("--keep-workdir", action="store_true")
     parser.add_argument("--no-sudo", action="store_true")
-    parser.add_argument("--tools", choices=("auto", "host", "container"), default="auto")
     parser.add_argument("--tools-image", default=DEFAULT_TOOLS_IMAGE)
     parser.add_argument("--in-container", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--root", help=argparse.SUPPRESS)
@@ -419,19 +343,14 @@ def main(argv=None):
                                      label=args.label, compression_level=args.compression_level)
             print(f"Created {out}")
             return 0
-        use_container = resolve_use_container(args.tools)
-        if os.geteuid() != 0:
-            if not args.no_sudo:
-                preflight(require_sudo=True, require_podman=True, require_pack_tools=not use_container)
-                return subprocess.run(["sudo", "--", sys.executable, str(Path(__file__).resolve()),
-                                       "--no-sudo", *argv]).returncode
-            if not use_container:
-                preflight(require_sudo=False, require_podman=True, require_pack_tools=True)
-                return subprocess.run(["podman", "unshare", sys.executable, str(Path(__file__).resolve()),
-                                       "--no-sudo", *argv]).returncode
+        if os.geteuid() != 0 and not args.no_sudo:
+            if not shutil.which("sudo"):
+                raise ValueError("Missing host tool: sudo")
+            return subprocess.run(["sudo", "--", sys.executable, str(Path(__file__).resolve()),
+                                   "--no-sudo", *argv]).returncode
         out = build_iso(args.image, args.output, label=args.label, compression_level=args.compression_level,
                         workdir=args.workdir, keep_workdir=args.keep_workdir,
-                        tools=args.tools, tools_image=args.tools_image)
+                        tools_image=args.tools_image)
     except subprocess.CalledProcessError as error:
         detail = f": {error.stderr.strip()}" if error.stderr else ""
         print(f"ISO build failed: {error.cmd[0]} exited with status {error.returncode}{detail}", file=sys.stderr)

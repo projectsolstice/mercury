@@ -80,18 +80,22 @@ test-cache-proxy:
         "{{bst2_image}}" python3 -m unittest /tests/integration_bst_ghcr_cache.py
 
 [group('maintain')]
-[doc('Generate a Secure Boot key pair (release or test)')]
+[doc('Generate a Secure Boot key pair (release, test, or ephemeral)')]
 secure-boot-keygen $kind="release":
     #!/usr/bin/env bash
     set -euo pipefail
     key=files/boot-keys/private/secure-boot.key
     cert=files/boot-keys/modules/linux-module-cert.crt
-    [[ ! -e "$key" && ! -e "$cert" ]] || { echo "Refusing to overwrite $key or $cert" >&2; exit 1; }
     case "${kind}" in
         release) cn="Mercury Secure Boot Signing Key" ;;
         test) cn="TEST Mercury Secure Boot Signing Key - do not ship" ;;
-        *) echo "kind must be release or test" >&2; exit 1 ;;
+        ephemeral)
+            cn="TEST Mercury Secure Boot Signing Key - do not ship"
+            cert=files/boot-keys/private/secure-boot.crt ;;
+        *) echo "kind must be release, test, or ephemeral" >&2; exit 1 ;;
     esac
+    [[ ! -e "$key" && ! -e "$cert" ]] || { echo "Refusing to overwrite $key or $cert" >&2; exit 1; }
+    mkdir -p "$(dirname "$key")" "$(dirname "$cert")"
     conf="$(mktemp)"; trap 'rm -f "$conf"' EXIT
     printf '[req]\ndistinguished_name=dn\nprompt=no\nx509_extensions=ext\n[dn]\nO=Project Solstice\nOU=Mercury\nCN=%s\n[ext]\nbasicConstraints=critical,CA:FALSE\nkeyUsage=digitalSignature\nextendedKeyUsage=codeSigning\nsubjectKeyIdentifier=hash\nauthorityKeyIdentifier=keyid\n' "$cn" > "$conf"
     (umask 077 && openssl req -x509 -new -quiet -config "$conf" -newkey rsa:4096 -sha256 -nodes -days 36500 -keyout "$key" -out "$cert")
@@ -99,12 +103,16 @@ secure-boot-keygen $kind="release":
     openssl x509 -in "$cert" -noout -subject -enddate -fingerprint -sha256
 
 [group('maintain')]
-[doc('Generate a TPM2 PCR 11 signing key pair (RSA-2048)')]
-pcr-keygen:
+[doc('Generate a TPM2 PCR 11 signing key pair (RSA-2048; release or ephemeral)')]
+pcr-keygen $kind="release":
     #!/usr/bin/env bash
     set -euo pipefail
     priv=files/boot-keys/private/tpm2-pcr-private-key.pem
-    pub=files/boot-keys/pcr/tpm2-pcr-public-key.pem
+    case "${kind}" in
+        release) pub=files/boot-keys/pcr/tpm2-pcr-public-key.pem ;;
+        ephemeral) pub=files/boot-keys/private/tpm2-pcr-public-key.pem ;;
+        *) echo "kind must be release or ephemeral" >&2; exit 1 ;;
+    esac
     [[ ! -e "$priv" && ! -e "$pub" ]] || { echo "Refusing to overwrite $priv or $pub" >&2; exit 1; }
     mkdir -p "$(dirname "$priv")" "$(dirname "$pub")"
     (umask 077 && openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 -out "$priv")
@@ -152,7 +160,7 @@ verify-uki rootfs:
 [doc('Remove generated build and test artifacts')]
 clean:
     rm -f bootable.raw .ovmf-vars.fd mercury-live.iso install-test.raw install-test-luks.raw install-test-serial.log install-test-vars.fd
-    $SUDO_CMD rm -rf .build-out .build-out.* .build-ownership logs/boot-test
+    $SUDO_CMD rm -rf .build-out .build-out.* .build-ownership
 
 [group('build')]
 [doc('Build the offline UEFI live installer ISO from a local OCI image')]
@@ -181,11 +189,6 @@ install-test $base_dir=base_dir:
 [doc('Boot the built image in an ephemeral bcvk VM')]
 boot-fast: _require-bcvk
     $SUDO_CMD bcvk ephemeral run-ssh --memory "${vm_ram}M" --vcpus "$vm_cpus" "localhost/$image"
-
-[group('vm')]
-[doc('Boot the image headless and run runtime checks')]
-boot-test: _require-bcvk
-    @bash scripts/vm/boot-test.sh
 
 [group('check')]
 [doc('Generate an SPDX SBOM for the built image')]

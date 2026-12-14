@@ -97,23 +97,25 @@ class PublishTests(unittest.TestCase):
             f"chore(deps): update b v1 -> v2|{update_pr.BOT_EMAIL}",
             f"chore(deps): update a v1 -> v2|{update_pr.BOT_EMAIL}"])
         create = next(c for c in self.gh_calls if c[:2] == ("pr", "create"))
-        self.assertIn("automerge", create)
         self.assertIn("build", create)
+        self.assertNotIn("automerge", create)
         created = [c[2] for c in self.gh_calls if c[:2] == ("label", "create")]
-        self.assertEqual(created, ["build", "automerge"])
+        self.assertEqual(created, ["build"])
+        self.assertIn(
+            ("pr", "merge", "https://example/pull/9", "--auto", "--rebase", "--delete-branch"),
+            self.gh_calls,
+        )
 
-    def test_core_group_is_not_labeled_automerge(self):
+    def test_core_group_does_not_enable_automerge(self):
         (self.root / "elements/a.bst").write_text("ref: new-a\n")
         self.publish({"group": "core", "updates": [update("a.bst")], "failures": []})
-        create = next(c for c in self.gh_calls if c[:2] == ("pr", "create"))
-        self.assertNotIn("automerge", create)
+        self.assertFalse(any(c[:2] == ("pr", "merge") for c in self.gh_calls))
 
     def test_major_update_waits_for_a_person(self):
         (self.root / "elements/a.bst").write_text("ref: new-a\n")
         major = dict(update("a.bst", old="1.5", new="3.3"), major=True)
         self.publish({"group": "routine", "updates": [major], "failures": []})
-        create = next(c for c in self.gh_calls if c[:2] == ("pr", "create"))
-        self.assertNotIn("automerge", create)
+        self.assertFalse(any(c[:2] == ("pr", "merge") for c in self.gh_calls))
 
     def test_unreported_changes_abort(self):
         (self.root / "elements/a.bst").write_text("ref: new-a\n")

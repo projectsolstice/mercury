@@ -1,6 +1,5 @@
 kind: stack
 
 depends:
-- system/overlay-shared.bst
-- system/overlay-desktop.bst
+- system/overlay.bst
 - system/kuiper.bst
