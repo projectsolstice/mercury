@@ -3,17 +3,21 @@ set -euo pipefail
 
 verify_uki_digest() {
     local unpacked=$1
-    local ukis=("$unpacked"/boot/EFI/Linux/*.efi)
-    local filtered=()
     local uki
-    for uki in "${ukis[@]}"; do
-        [[ -f $uki && $uki != *.addon.efi ]] && filtered+=("$uki")
-    done
-    if [[ ${#filtered[@]} -ne 1 ]]; then
-        echo "FAIL: expected exactly one UKI under $unpacked/boot/EFI/Linux, found ${#filtered[@]}" >&2
-        exit 1
-    fi
-    uki=${filtered[0]}
+    # $unpacked may live under a root-only (0700) scratch directory.
+    # shellcheck disable=SC2016
+    uki=$($SUDO_CMD bash -euo pipefail -c '
+        shopt -s nullglob
+        filtered=()
+        for f in "$1"/boot/EFI/Linux/*.efi; do
+            [[ -f $f && $f != *.addon.efi ]] && filtered+=("$f")
+        done
+        if [[ ${#filtered[@]} -ne 1 ]]; then
+            echo "FAIL: expected exactly one UKI under $1/boot/EFI/Linux, found ${#filtered[@]}" >&2
+            exit 1
+        fi
+        printf "%s\n" "${filtered[0]}"
+    ' _ "$unpacked")
     local cmdline actual expected
     cmdline=$($SUDO_CMD python3 -I scripts/uki_pe.py "$uki" .cmdline --text)
     actual=$($SUDO_CMD podman run --rm --privileged --security-opt label=type:unconfined_t \
@@ -116,12 +120,11 @@ build_uki() {
                 --rootfs /work/bundle/rootfs \
                 --kernel-dir "/work/kernel/${kver}" \
                 -- "${ukify_args[@]}"
+            [[ -s "/work/uki-out/${kver}.efi" ]] || { echo "FATAL: ukify did not produce a UKI" >&2; exit 1; }
+            mkdir -p /work/bundle/rootfs/boot/EFI/Linux
+            mv "/work/uki-out/${kver}.efi" "/work/bundle/rootfs/boot/EFI/Linux/${kver}.efi"
+            rm -rf /work/kernel /work/uki-out
         '
-    local ukis=("$uki_out"/*.efi)
-    [[ ${#ukis[@]} -eq 1 && -s ${ukis[0]} ]] || { echo "FATAL: ukify did not produce a UKI" >&2; exit 1; }
-    $SUDO_CMD mkdir -p "$rootfs/boot/EFI/Linux"
-    $SUDO_CMD mv "${ukis[0]}" "$rootfs/boot/EFI/Linux/$(basename "${ukis[0]}")"
-    $SUDO_CMD rm -rf "$kernel_dir" "$uki_out"
 }
 
 build_uki "$PWD/$scratch"

@@ -59,7 +59,8 @@ class ExportTests(unittest.TestCase):
                             local prev="" arg
                             for arg in "$@"; do
                                 if [[ $prev == -v && $arg == *:/work:rw ]]; then
-                                    echo uki >"${arg%:/work:rw}/uki-out/6.19.0.efi"
+                                    mkdir -p "${arg%:/work:rw}/bundle/rootfs/boot/EFI/Linux"
+                                    echo uki >"${arg%:/work:rw}/bundle/rootfs/boot/EFI/Linux/6.19.0.efi"
                                 fi
                                 prev=$arg
                             done ;;
