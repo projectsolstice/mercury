@@ -5,8 +5,8 @@
 set -euo pipefail
 source scripts/vm/firmware.sh
 
-disk=${disk:?set disk}
-image=${image:?set image}
+disk="${disk:-${base_dir:-.}/install-test.raw}"
+image="${image:-mercury}"
 SUDO_CMD=${SUDO_CMD:-}
 vars="${disk}.vars.fd"
 luks_disk="${disk%.raw}-luks.raw"
