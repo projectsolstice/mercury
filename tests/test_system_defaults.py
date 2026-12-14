@@ -36,10 +36,23 @@ class SystemDefaultsTests(unittest.TestCase):
         link = ROOT / "files/system/usr/lib/systemd/user/default.target.wants/oo7-daemon.service"
         self.assertEqual(link.readlink(), Path("../oo7-daemon.service"))
 
-    def test_zram_setup_avoids_external_awk(self):
-        text = (ROOT / "files/system/usr/libexec/mercury/zram-setup").read_text()
-        self.assertNotIn("awk", text)
-        self.assertIn("MemTotal:", text)
+    def test_zram_policy(self):
+        config = (ROOT / "files/system/usr/lib/systemd/zram-generator.conf").read_text()
+        self.assertIn("[zram0]", config)
+        self.assertIn("zram-size = min(ram, 8192)", config)
+        self.assertIn("compression-algorithm = zstd", config)
+        self.assertIn("swap-priority = 100", config)
+
+    def test_native_composefs_updates(self):
+        units = ROOT / "files/system/usr/lib/systemd/system"
+        name = "bootc-fetch-apply-updates"
+        self.assertTrue((units / f"timers.target.wants/{name}.timer").is_symlink())
+        for kind in ("service", "timer"):
+            lines = (units / f"{name}.{kind}.d/10-mercury.conf").read_text().splitlines()
+            self.assertIn("ConditionPathExists=", lines)
+            self.assertIn("ConditionKernelCommandLine=!mercury.live=1", lines)
+            for key in ("composefs", "composefs.digest"):
+                self.assertIn(f"ConditionKernelCommandLine=|{key}", lines)
 
     def test_seatd_disabled_by_preset(self):
         text = (ROOT / "files/system/usr/lib/systemd/system-preset/80-mercury-seatd.preset").read_text()
@@ -140,7 +153,6 @@ class SystemDefaultsTests(unittest.TestCase):
             ROOT / "files/system/usr/share/mercury/shell/bashrc",
             ROOT / "files/system/etc/skel/.profile",
             ROOT / "files/system/etc/skel/.bashrc",
-            ROOT / "files/system/usr/libexec/mercury/kuiper-preinstall",
         ]
         for path in bash_files:
             with self.subTest(path=path):
@@ -195,16 +207,6 @@ class SystemDefaultsTests(unittest.TestCase):
         self.assertIn("/usr/share/mercury/shell/zshrc", (ROOT / "files/system/etc/skel/.zshrc").read_text())
         self.assertIn("/etc/profile.d/kuiper.sh", (ROOT / "files/system/etc/zprofile").read_text())
 
-        shell_tmpfiles = (
-            ROOT / "files/system/usr/share/user-tmpfiles.d/mercury-shell.conf"
-        ).read_text()
-        for entry in (
-            "C %h/.profile 0644 - - - /etc/skel/.profile",
-            "C %h/.bashrc 0644 - - - /etc/skel/.bashrc",
-            "C %h/.zshrc 0644 - - - /etc/skel/.zshrc",
-            "C %h/.config/fish/config.fish 0644 - - - /etc/skel/.config/fish/config.fish",
-        ):
-            self.assertIn(entry, shell_tmpfiles)
 
         # kuiper.fish must keep $KUIPER_CURRENT/bin on PATH even before first preinstall creates it
         kuiper_bst = (ROOT / "elements/system/kuiper.bst").read_text()
@@ -231,82 +233,8 @@ class SystemDefaultsTests(unittest.TestCase):
             self.assertIn("ConditionUser=!@system", unit)
             self.assertIn("ConditionKernelCommandLine=!mercury.live=1", unit)
 
-    def test_kuiper_preinstall_helper_behavior(self):
-        helper = ROOT / "files/system/usr/libexec/mercury/kuiper-preinstall"
-        with tempfile.TemporaryDirectory() as td:
-            root = Path(td)
-            fake_bin = root / "bin"
-            store = root / "store"
-            data = root / "kuiper-data"
-            fake_bin.mkdir()
-            store.mkdir()
-            data.mkdir()
-
-            kuiper_log = root / "kuiper.log"
-            notify_log = root / "notify.log"
-
-            fake_kuiper = fake_bin / "kuiper"
-            fake_kuiper.write_text(
-                """#!/bin/sh
-if [ "$1" = "preinstall" ] && [ "$2" = "--help" ]; then
-    [ "${KUIPER_HAS_PREINSTALL:-1}" = 1 ] && exit 0 || exit 2
-fi
-printf '%s\\n' "$*" >> "$KUIPER_LOG"
-if [ "${KUIPER_CREATE_GEN:-0}" != 0 ]; then
-    ln -sfn "generations/${KUIPER_CREATE_GEN}" "${KUIPER_DATA_DIR}/current"
-fi
-""",
-                encoding="utf-8",
-            )
-            fake_kuiper.chmod(0o755)
-
-            fake_notify = fake_bin / "notify-send"
-            fake_notify.write_text(
-                """#!/bin/sh
-printf '%s\\n' "$*" >> "$NOTIFY_LOG"
-[ "${NOTIFY_FAILS:-0}" = 1 ] && exit 1
-exit 0
-""",
-                encoding="utf-8",
-            )
-            fake_notify.chmod(0o755)
-
-            base_env = {
-                "PATH": f"{fake_bin}:/usr/bin:/bin",
-                "HOME": str(root / "home"),
-                "KUIPER_STORE": str(store),
-                "KUIPER_DATA_DIR": str(data),
-                "KUIPER_LOG": str(kuiper_log),
-                "NOTIFY_LOG": str(notify_log),
-            }
-
-            # 1. Older kuiper without `kuiper preinstall` skips cleanly.
-            env = {**base_env, "KUIPER_HAS_PREINSTALL": "0", "KUIPER_CREATE_GEN": "1"}
-            subprocess.run(["bash", str(helper)], env=env, check=True)
-            self.assertFalse(kuiper_log.exists())
-            self.assertFalse(notify_log.exists())
-
-            # 2. First real preinstall updates `current` and sends notification.
-            env = {**base_env, "KUIPER_HAS_PREINSTALL": "1", "KUIPER_CREATE_GEN": "1"}
-            subprocess.run(["bash", str(helper)], env=env, check=True)
-            self.assertEqual(kuiper_log.read_text().splitlines(), ["preinstall"])
-            self.assertEqual(len(notify_log.read_text().splitlines()), 1)
-            self.assertIn("Shell tools ready", notify_log.read_text())
-
-            # 3. No-op run leaves `current` unchanged and sends no extra notification.
-            subprocess.run(["bash", str(helper)], env=env, check=True)
-            self.assertEqual(len(kuiper_log.read_text().splitlines()), 2)
-            self.assertEqual(len(notify_log.read_text().splitlines()), 1)
-
-            # 4. Failing notify-send never fails the unit.
-            env = {
-                **base_env,
-                "KUIPER_HAS_PREINSTALL": "1",
-                "KUIPER_CREATE_GEN": "2",
-                "NOTIFY_FAILS": "1",
-            }
-            subprocess.run(["bash", str(helper)], env=env, check=True)
-            self.assertEqual(len(notify_log.read_text().splitlines()), 2)
+        self.assertIn("ExecCondition=/usr/bin/test -w /nix/store", service)
+        self.assertIn("ExecStart=/usr/bin/kuiper preinstall", service)
 
     def test_default_adwaita_cursor_theme(self):
         index = (ROOT / "files/system/usr/share/icons/default/index.theme").read_text()
@@ -543,10 +471,9 @@ exit 0
             root = Path(tmp)
             sys_root = root / "sys"
             proc_root = root / "proc"
-            acad = sys_root / "class/power_supply/ACAD"
-            acad.mkdir(parents=True)
-            (acad / "type").write_text("Mains\n", encoding="utf-8")
-            (acad / "online").write_text("0\n", encoding="utf-8")
+            ac = root / "systemd-ac-power"
+            ac.write_text('#!/bin/sh\nexit "$AC_STATUS"\n')
+            ac.chmod(0o755)
 
             laptop = proc_root / "sys/vm/laptop_mode"
             wb = proc_root / "sys/vm/dirty_writeback_centisecs"
@@ -557,7 +484,8 @@ exit 0
                 p.write_text("", encoding="utf-8")
 
             env = {
-                "PATH": "/usr/bin:/bin",
+                "PATH": f"{root}:/usr/bin:/bin",
+                "AC_STATUS": "1",
                 "MERCURY_SYS_ROOT": str(sys_root),
                 "MERCURY_PROC_ROOT": str(proc_root),
             }
@@ -569,7 +497,7 @@ exit 0
             self.assertEqual(aspm.read_text().strip(), "powersupersave")
 
             # AC mode
-            (acad / "online").write_text("1\n", encoding="utf-8")
+            env["AC_STATUS"] = "0"
             subprocess.run([str(script)], env=env, check=True)
             self.assertEqual(laptop.read_text().strip(), "0")
             self.assertEqual(wb.read_text().strip(), "1500")

@@ -8,7 +8,7 @@ default:
 
 # Show image status, deployments, power profile, and lockdown state
 info:
-    jq . /usr/share/mercury/image-info.json 2>/dev/null || true
+    cat /usr/share/mercury/image-info.json
     bootc status || true
     powerprofilesctl get 2>/dev/null || true
     echo "Lockdown: $(cat /sys/kernel/security/lockdown 2>/dev/null || echo unknown)"
@@ -40,10 +40,15 @@ rollback:
 verify:
     #!/usr/bin/bash
     set -euo pipefail
-    name="$(bootc status --json | jq -r '.status.booted.image.image.image' | sed 's|.*docker://||')"
-    digest="$(bootc status --json | jq -r '.status.booted.image.imageDigest // .status.booted.image.image.digest')"
-    repo="$(jq -r '."image-name"' /usr/share/mercury/image-info.json)"
-    vendor="$(jq -r '."image-vendor"' /usr/share/mercury/image-info.json)"
+    fields="$(bootc status --json | python3 -c '
+    import json, sys
+    image = json.load(sys.stdin)["status"]["booted"]["image"]
+    with open("/usr/share/mercury/image-info.json") as f:
+        info = json.load(f)
+    print(image["image"]["image"].removeprefix("docker://"), image["imageDigest"], info["image-name"], info["image-vendor"])
+    ')"
+    read -r name digest repo vendor <<< "$fields"
+    [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ && -n "$repo" && -n "$vendor" ]]
     echo "Verifying ${name}@${digest}"
     podman run --rm ghcr.io/sigstore/cosign/cosign:v3.1.4@sha256:0f06154836d2de34f887a5c273506d52ca43edaa1d9e53e6510fa78a48f69c2d verify \
         --certificate-identity-regexp "(?i)^https://github\\.com/${vendor}/${repo}/\\.github/workflows/build\\.yml@refs/heads/main\$" \

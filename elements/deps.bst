@@ -13,7 +13,7 @@ depends:
   - gnome-build-meta.bst:core-deps/systemd-ukify.bst
 
   # ── system ───────────────────────────────────────────────────────────
-  - system/uutils-coreutils.bst
+  - gnome-build-meta.bst:freedesktop-sdk-extra.bst:components/zram-generator.bst
   - system/xdg-terminal-exec.bst
   - system/tailscale.bst
   - gnome-build-meta.bst:freedesktop-sdk-extra.bst:components/fish.bst

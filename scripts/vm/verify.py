@@ -22,7 +22,7 @@ REQUIRED_KARGS = (
 )
 CORE_APPS = ("nautilus", "gnome-disks", "baobab", "gnome-text-editor")
 TRITON_TOOLS = ("pactl", "rfkill", "curl", "gsettings", "gapplication", "passwd", "ddcutil", "xdg-open", "pkill")
-SCRIPT_TOOLS = ("python3", "zstd")
+SCRIPT_TOOLS = ("python3", "zstd", "systemd-ac-power")
 
 
 def _run(argv: list[str], *, env: dict[str, str] | None = None, check: bool = True) -> subprocess.CompletedProcess[str]:
@@ -146,7 +146,8 @@ def build_checks() -> list[tuple[str, object]]:
 
     checks.extend([
         ("bootc", lambda: _run(["bootc", "status"])),
-        ("zram", lambda: _assert_exists("/sys/block/zram0")),
+        ("zram", lambda: _assert_regex(r"/dev/zram0\s", Path("/proc/swaps").read_text())),
+        ("bootc-updates", lambda: _run(["systemctl", "is-active", "bootc-fetch-apply-updates.timer"])),
         ("systemd-oomd", lambda: _run(["systemctl", "is-active", "systemd-oomd.service"])),
         ("systemd-homed", lambda: _run(["systemctl", "is-active", "systemd-homed.service"])),
         ("triton-greeter", lambda: _run(["pgrep", "-u", "greeter", "-x", "triton"])),
