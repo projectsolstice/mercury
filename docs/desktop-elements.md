@@ -7,7 +7,7 @@ greetd, GNOME and GTK portals, oo7 Secret Service, and the gcr SSH agent.
 | Element | Role |
 |---|---|
 | `desktop/niri.bst` | Compositor, `niri-session`, systemd user units, and the Wayland session entry. Mercury patches the Secret portal to use oo7. |
-| `desktop/triton.bst` | Shell, greeter frontend, settings, system monitor, and lock screen. Built from a tagged commit with Cargo dependencies staged by BuildStream. |
+| `desktop/triton.bst` | Shell, greeter frontend, settings, system monitor, and lock screen. Handles bootc update reminders. Built from a pinned commit with Cargo dependencies staged by BuildStream. |
 | `desktop/greetd.bst` | Login daemon, greeter account, PAM services, and graphical boot preset. |
 | `gnome-build-meta.bst:sdk/xwayland-satellite.bst` | X11 compatibility for niri using Xwayland from `freedesktop-sdk`. |
 | `gnome-build-meta.bst:freedesktop-sdk-extra.bst:components/spice-vdagent.bst` | SPICE guest integration. The virtio channel activates the daemon socket, and the graphical session starts the agent when the socket exists. The agent uses XRandR for resize requests and cannot set native niri output modes. |
