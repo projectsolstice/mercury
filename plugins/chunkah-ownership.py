@@ -1,7 +1,7 @@
 """Emit Chunkah component ownership TSV for a BuildStream compose artifact."""
 
 import os
-from pathlib import PurePosixPath
+import posixpath
 
 from buildstream import Element, ElementError
 from buildstream.storage.directory import FileType
@@ -24,10 +24,24 @@ def _interval(component):
 
 
 def _rel(path):
-    norm = str(PurePosixPath(path))
-    if path.startswith("/") or norm == "." or any(p in ("", ".", "..") for p in norm.split("/")):
+    if not path or path.startswith("/"):
+        raise ElementError(f"unsafe staged path: {path!r}")
+    norm = posixpath.normpath(path)
+    if norm == "." or norm == ".." or norm.startswith("../"):
         raise ElementError(f"unsafe staged path: {path!r}")
     return norm
+
+
+def _walk_entries(directory, prefix=""):
+    for name in directory:
+        if name in ("", ".", "..") or "/" in name:
+            raise ElementError(f"unsafe staged path: {name!r}")
+        rel = f"{prefix}/{name}" if prefix else name
+        ft = directory.stat(name, follow_symlinks=False).file_type
+        if ft == FileType.DIRECTORY:
+            yield from _walk_entries(directory.open_directory(name, create=False), rel)
+        elif ft in (FileType.REGULAR_FILE, FileType.SYMLINK):
+            yield rel
 
 
 class ChunkahOwnershipElement(Element):
@@ -83,15 +97,13 @@ class ChunkahOwnershipElement(Element):
         basedir = sandbox.get_virtual_directory()
         layer = basedir.open_directory("ownership-layer", create=False)
         lines = ["# path\tcomponent\tinterval\n"]
-        for path in sorted(_rel(p) for p in layer.list_relative_paths()):
-            ft = layer.stat(path, follow_symlinks=False).file_type
-            if ft in (FileType.REGULAR_FILE, FileType.SYMLINK):
-                comp, interval = claims.get(path, _FALLBACK)
-                lines.append(f"/{path}\t{comp}\t{interval}\n")
+        for path in sorted(_walk_entries(layer)):
+            comp, interval = claims.get(path, _FALLBACK)
+            lines.append(f"/{path}\t{comp}\t{interval}\n")
 
         artifact = basedir.open_directory("buildstream/ownership-output", create=True)
-        parent = str(PurePosixPath(self.metadata_path).parent)
-        if parent != ".":
+        parent = posixpath.dirname(self.metadata_path)
+        if parent:
             artifact.open_directory(parent, create=True)
         with artifact.open_file(self.metadata_path, mode="w") as out:
             out.write("".join(lines))

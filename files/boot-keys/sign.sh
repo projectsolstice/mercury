@@ -29,26 +29,39 @@ if [ "$(openssl pkey -in "$key" -pubout)" != "$(openssl x509 -in "$cert" -pubkey
 fi
 
 sign_modules() {
-    local root="$1" count=0 mod ko
+    local root="$1" list count
     openssl x509 -in "$cert" -outform DER -out signing-cert.der
-    # Compressed modules are decompressed, signed, and recompressed the way
-    # kbuild's modules_install compresses them.
-    while IFS= read -r -d '' mod; do
-        ko="${mod%.zst}"
-        if [ "$ko" != "$mod" ]; then
-            zstd -d -q --rm "$mod"
-        fi
-        sign-file sha512 "$key" signing-cert.der "$ko"
-        if [ "$ko" != "$mod" ]; then
-            zstd -T0 -q --rm "$ko"
-        fi
-        count=$((count + 1))
-    done < <(find "$root" -type f \( -name '*.ko' -o -name '*.ko.zst' \) -print0)
-
+    list="$(mktemp)"
+    trap 'rm -f "$list"' RETURN
+    find "$root" -type f \( -name '*.ko' -o -name '*.ko.zst' \) -print0 > "$list"
+    count="$(tr -cd '\0' < "$list" | wc -c)"
     if [ "$count" -eq 0 ]; then
         echo "FATAL: no kernel modules found under $root" >&2
         exit 1
     fi
+    # Compressed modules are decompressed, signed, and recompressed the way
+    # kbuild's modules_install compresses them.
+    KEY="$key" xargs -0 -r -n 64 -P "$(nproc)" bash -euo pipefail -c '
+        zst=()
+        ko=()
+        for mod do
+            if [ "${mod%.zst}" != "$mod" ]; then
+                zst+=("$mod")
+                ko+=("${mod%.zst}")
+            else
+                ko+=("$mod")
+            fi
+        done
+        if (( ${#zst[@]} > 0 )); then
+            zstd -d -q -T1 --rm "${zst[@]}"
+        fi
+        for f in "${ko[@]}"; do
+            sign-file sha512 "$KEY" signing-cert.der "$f"
+        done
+        if (( ${#zst[@]} > 0 )); then
+            zstd -q -T1 --rm "${zst[@]%.zst}"
+        fi
+    ' _ < "$list"
     echo "Signed $count kernel modules"
 }
 

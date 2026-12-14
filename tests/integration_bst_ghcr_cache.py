@@ -41,6 +41,7 @@ class FakeRegistry(http.server.BaseHTTPRequestHandler):
     blobs: typing.ClassVar[dict[str, bytes]] = {}
     manifests: typing.ClassVar[dict[str, bytes]] = {}
     uploads: typing.ClassVar[dict[str, bool]] = {}
+    head_counts: typing.ClassVar[dict[str, int]] = {}
 
     def log_message(self, *args):
         pass
@@ -87,7 +88,9 @@ class FakeRegistry(http.server.BaseHTTPRequestHandler):
         if not self._authorized():
             return
         if m := re.match(r"/v2/.+/blobs/(sha256:[0-9a-f]+)$", self.path):
-            return self._send(200 if m.group(1) in self.blobs else 404)
+            digest = m.group(1)
+            self.head_counts[digest] = self.head_counts.get(digest, 0) + 1
+            return self._send(200 if digest in self.blobs else 404)
         self._send(404)
 
     def do_POST(self):
@@ -124,7 +127,7 @@ def put_blob(objects: str, data: bytes) -> re_pb2.Digest:
 
 class CacheProxyTest(unittest.TestCase):
     def setUp(self):
-        FakeRegistry.blobs, FakeRegistry.manifests = {}, {}
+        FakeRegistry.blobs, FakeRegistry.manifests, FakeRegistry.head_counts = {}, {}, {}
         self.httpd = http.server.ThreadingHTTPServer(("127.0.0.1", 0), FakeRegistry)
         threading.Thread(target=self.httpd.serve_forever, daemon=True).start()
         self.repo = f"127.0.0.1:{self.httpd.server_address[1]}/owner/cache"
@@ -286,6 +289,15 @@ class CacheProxyTest(unittest.TestCase):
         )
         self.assertEqual(resp.status.code, code_pb2.OK)
         self.assertEqual(resp.blob_digest, art)
+
+    def test_empty_config_blob_checked_only_once_across_pushes(self):
+        objects, channel, _ = self.proxy("builder", push=True)
+        push = remote_asset_pb2_grpc.PushStub(channel)
+        for i in range(3):
+            art = put_blob(objects, f"artifact-{i}".encode())
+            uri = f"urn:fdc:buildstream.build:2020:artifact:mercury/el-{i}/" + f"{i}" * 64
+            push.PushBlob(remote_asset_pb2.PushBlobRequest(uris=[uri], blob_digest=art))
+        self.assertEqual(FakeRegistry.head_counts.get(cache.EMPTY_CONFIG_DIGEST), 1)
 
 
 if __name__ == "__main__":
