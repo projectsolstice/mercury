@@ -5,6 +5,7 @@ export LC_ALL=C
 
 src=/usr/lib/mercury/secure-boot
 cert="$src/mercury-secure-boot.der"
+pcr_pubkey=/usr/lib/systemd/tpm2-pcr-public-key.pem
 sdboot=/usr/lib/systemd/boot/efi/systemd-bootx64.efi.signed
 loader='\EFI\mercury\shimx64.efi'
 mok_password=mercury
@@ -102,11 +103,11 @@ key_enrolled() { [[ $(mokutil --ignore-keyring --test-key "$cert" 2>&1 || true) 
 key_pending()  { [[ -n $(mokutil --list-new 2>/dev/null || true) ]]; }
 sb_enabled()   { [[ $(mokutil --sb-state 2>&1 || true) == *"SecureBoot enabled"* ]]; }
 
-tpm_plain_pcrs() {
+tpm_managed_pcrs() {
     cryptsetup luksDump --dump-json-metadata "$1" 2>/dev/null | jq -r '
         [.tokens[] | select(.type == "systemd-tpm2")] | select(length == 1) | .[0]
         | select((.["tpm2-pcrs"] | length) > 0 and (.["tpm2-pin"] // false) == false
-            and .tpm2_pubkey == null and (.tpm2_pcrlock // false) == false)
+            and (.tpm2_pcrlock // false) == false)
         | .["tpm2-pcrs"] | map(tostring) | join("+")' 2>/dev/null
 }
 
@@ -125,19 +126,21 @@ luks_volumes() {
 
 has_tpm_unlock() {
     local dev
-    while read -r dev; do [ -n "$(tpm_plain_pcrs "$dev")" ] && return 0; done < <(luks_volumes)
+    while read -r dev; do [ -n "$(tpm_managed_pcrs "$dev")" ] && return 0; done < <(luks_volumes)
     return 1
 }
 
 tpm_seal() {
+    [ -f "$pcr_pubkey" ] || die "missing $pcr_pubkey; this image does not ship a PCR 11 signing policy"
     systemd-cryptenroll --unlock-tpm2-device=auto --tpm2-device=auto \
+        --tpm2-public-key="$pcr_pubkey" --tpm2-public-key-pcrs=11 \
         --tpm2-pcrs="$2" --tpm2-pcrlock= --wipe-slot=tpm2 "$1"
 }
 
 tpm_suspend() {
     local dev pcrs uuid
     while read -r dev <&3; do
-        pcrs="$(tpm_plain_pcrs "$dev")"
+        pcrs="$(tpm_managed_pcrs "$dev")"
         [ -n "$pcrs" ] || continue
         uuid="$(cryptsetup luksUUID "$dev")"
         mkdir -p "$tpm_state"
@@ -159,7 +162,7 @@ tpm_resume() {
         [ -b "$dev" ] || continue
         read -r pcrs boots <"$f"; boots=$((boots + 1))
         if sb_enabled && key_enrolled && tpm_seal "$dev" "$pcrs"; then
-            rm -f "$f"; echo "sealed TPM disk unlock for $dev to Secure Boot"
+            rm -f "$f"; echo "sealed TPM disk unlock for $dev to Secure Boot (PCR 11 signed + PCR $pcrs)"
         elif [ "$boots" -ge "$tpm_grace_boots" ]; then
             slots="$(tpm_unbound_slots "$dev")"
             if [ -z "$slots" ] || systemd-cryptenroll --wipe-slot="$slots" "$dev"; then
@@ -173,20 +176,23 @@ tpm_resume() {
 
 cmd_reseal() {
     need_root
+    [ -f "$pcr_pubkey" ] || die "missing $pcr_pubkey; this image does not ship a PCR 11 signing policy"
     local dev pcrs found=0
     while read -r dev <&3; do
-        [ -n "$(tpm_unbound_slots "$dev")" ] || [ -n "$(tpm_plain_pcrs "$dev")" ] || continue
+        [ -n "$(tpm_unbound_slots "$dev")" ] || [ -n "$(tpm_managed_pcrs "$dev")" ] || continue
         found=1
         pcrs="$(cryptsetup luksDump --dump-json-metadata "$dev" | jq -r '
             [.tokens[] | select(.type == "systemd-tpm2") | .["tpm2-pcrs"]
                 | select(length > 0)] | (.[0] // [7]) | map(tostring) | join("+")')"
         if ! tpm_seal "$dev" "$pcrs" 2>/dev/null; then
             [ -t 0 ] || die "the TPM no longer unlocks $dev; run this in a terminal"
-            echo "The TPM no longer unlocks $dev. Enter its passphrase or recovery key."
-            systemd-cryptenroll --tpm2-device=auto --tpm2-pcrs="$pcrs" --tpm2-pcrlock= --wipe-slot=tpm2 "$dev"
+            echo "The TPM cannot unlock $dev in userspace. Enter its passphrase or recovery key."
+            systemd-cryptenroll --tpm2-device=auto \
+                --tpm2-public-key="$pcr_pubkey" --tpm2-public-key-pcrs=11 \
+                --tpm2-pcrs="$pcrs" --tpm2-pcrlock= --wipe-slot=tpm2 "$dev"
         fi
         rm -f "$tpm_state/$(cryptsetup luksUUID "$dev")"
-        echo "sealed TPM disk unlock for $dev to the current boot state"
+        echo "sealed TPM disk unlock for $dev to signed PCR 11 + PCR $pcrs"
     done 3< <(luks_volumes)
     [ "$found" -eq 1 ] || echo "No disk unlocks with the TPM."
 }
@@ -200,6 +206,7 @@ cmd_status() {
     if key_enrolled; then echo "Mercury key:      enrolled"
     elif key_pending; then echo "Mercury key:      pending (confirm in MokManager on next boot)"
     else echo "Mercury key:      not enrolled"; fi
+    echo "PCR 11 policy:   $([ -f "$pcr_pubkey" ] && echo "$pcr_pubkey" || echo "not installed")"
     echo "Kernel lockdown: $(cat /sys/kernel/security/lockdown 2>/dev/null || echo unavailable)"
     compgen -G "$tpm_state/*" >/dev/null && echo "TPM disk unlock: switching, seals on first Secure Boot"
 }
@@ -219,7 +226,7 @@ cmd_enroll() {
     need_root
     [ -d /sys/firmware/efi ] || die "this system did not boot with UEFI"
     [ "$yes" -eq 1 ] || [ -t 0 ] || die "interactive terminal required"
-    for f in "$src/shimx64.efi" "$src/mmx64.efi" "$cert" "$sdboot"; do
+    for f in "$src/shimx64.efi" "$src/mmx64.efi" "$cert" "$sdboot" "$pcr_pubkey"; do
         [ -f "$f" ] || die "missing $f; this image is not signed for Secure Boot"
     done
     find_esp

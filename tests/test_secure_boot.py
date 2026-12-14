@@ -76,3 +76,39 @@ cmp source/shimx64.efi esp/EFI/BOOT/BOOTX64.EFI
 """)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stdout.splitlines().count("flushed"), 2)
+
+    def test_tpm_seal_uses_signed_pcr11_and_fails_closed_without_pubkey(self):
+        missing = self.run_helper("""
+pcr_pubkey=missing.pem
+tpm_seal /dev/vda2 7
+""")
+        self.assertNotEqual(missing.returncode, 0)
+        self.assertIn("missing missing.pem", missing.stderr)
+
+        present = self.run_helper("""
+pcr_pubkey=pub.pem
+echo PUB >pub.pem
+systemd-cryptenroll() { printf '%s\n' "$*"; }
+tpm_seal /dev/vda2 7
+""")
+        self.assertEqual(present.returncode, 0, present.stderr)
+        self.assertEqual(
+            present.stdout.strip(),
+            "--unlock-tpm2-device=auto --tpm2-device=auto --tpm2-public-key=pub.pem --tpm2-public-key-pcrs=11 --tpm2-pcrs=7 --tpm2-pcrlock= --wipe-slot=tpm2 /dev/vda2",
+        )
+
+    def test_tpm_managed_pcrs_matches_legacy_and_signed_tokens(self):
+        result = self.run_helper(r"""
+cryptsetup() {
+    case "$3" in
+        /dev/legacy) echo '{"tokens":{"0":{"type":"systemd-tpm2","tpm2-pcrs":[7],"tpm2-pin":false,"tpm2_pubkey":null,"tpm2_pcrlock":false}}}' ;;
+        /dev/signed) echo '{"tokens":{"0":{"type":"systemd-tpm2","tpm2-pcrs":[7],"tpm2-pin":false,"tpm2_pubkey":"Zm9v","tpm2_pubkey_pcrs":[11],"tpm2_pcrlock":false}}}' ;;
+        /dev/pin)    echo '{"tokens":{"0":{"type":"systemd-tpm2","tpm2-pcrs":[7],"tpm2-pin":true,"tpm2_pubkey":"Zm9v","tpm2_pcrlock":false}}}' ;;
+    esac
+}
+echo "legacy=$(tpm_managed_pcrs /dev/legacy)"
+echo "signed=$(tpm_managed_pcrs /dev/signed)"
+echo "pin=$(tpm_managed_pcrs /dev/pin)"
+""")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout, "legacy=7\nsigned=7\npin=\n")

@@ -42,6 +42,10 @@ config:
     openssl x509 -in modules/linux-module-cert.crt -outform DER \
       -out "%{install-root}/usr/lib/mercury/secure-boot/mercury-secure-boot.der"
 
+  - |
+    install -Dm644 pcr/tpm2-pcr-public-key.pem \
+      "%{install-root}%{indep-libdir}/systemd/tpm2-pcr-public-key.pem"
+
 sources:
 - kind: local
   path: files/boot-keys

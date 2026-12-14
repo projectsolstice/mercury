@@ -231,9 +231,14 @@ jobs:
         if: env.SIGN == 'true'
         env:
           MERCURY_SECURE_BOOT_KEY: ${{ secrets.MERCURY_SECURE_BOOT_KEY }}
+          MERCURY_PCR_SIGNING_KEY: ${{ secrets.MERCURY_PCR_SIGNING_KEY }}
         run: |
           if [ -z "$MERCURY_SECURE_BOOT_KEY" ]; then
             echo "::error::MERCURY_SECURE_BOOT_KEY is not configured"
+            exit 1
+          fi
+          if [ -z "$MERCURY_PCR_SIGNING_KEY" ]; then
+            echo "::error::MERCURY_PCR_SIGNING_KEY is not configured"
             exit 1
           fi
           umask 077
@@ -275,14 +280,15 @@ jobs:
           wait "$pull_chunkah"
 
       # Reclaim the CAS while Chunkah packs; wait before install-test allocates both 30 GiB disks.
-      # The Secure Boot key stays staged through pack-checked-out so ukify can sign the UKI,
-      # and is deleted immediately afterward (with an if: always() backstop below).
+      # The Secure Boot and PCR signing keys stay staged through pack-checked-out so ukify can
+      # sign the UKI and PCR 11 policy, and are deleted immediately afterward (with an if: always() backstop below).
       - name: Pack, verify, and lint image
         timeout-minutes: 30
         env:
           BUILD_IMAGE_NAME: ${{ env.IMAGE_NAME }}
           BUILD_SECURE_BOOT_SIGNING: ${{ env.SIGN }}
           CHUNKAH_MAX_LAYERS: "120"
+          MERCURY_PCR_SIGNING_KEY: ${{ secrets.MERCURY_PCR_SIGNING_KEY }}
           OCI_IMAGE_REVISION: ${{ github.sha }}
           SCRATCH: ${{ steps.checkout-rootfs.outputs.scratch }}
           # renovate: datasource=pypi depName=virt-firmware
@@ -294,8 +300,11 @@ jobs:
           tooling_log="${RUNNER_TEMP}/vm-tooling.log"
           bash scripts/vm/setup-ci.sh >"$tooling_log" 2>&1 &
           tooling=$!
+          if [ "$SIGN" = true ]; then
+            (umask 077 && printf '%s\n' "$MERCURY_PCR_SIGNING_KEY" > files/boot-keys/private/tpm2-pcr-private-key.pem)
+          fi
           just pack-checked-out "$SCRATCH"
-          rm -f files/boot-keys/private/secure-boot.key
+          rm -f files/boot-keys/private/secure-boot.key files/boot-keys/private/tpm2-pcr-private-key.pem
           if ! wait "$tooling"; then
             echo "::error::VM tooling installation failed:"
             cat "$tooling_log" || true
@@ -316,9 +325,9 @@ jobs:
           just lint
           wait "$cleanup"
 
-      - name: Remove Secure Boot key
+      - name: Remove signing keys
         if: always() && env.SIGN == 'true'
-        run: rm -f files/boot-keys/private/secure-boot.key
+        run: rm -f files/boot-keys/private/secure-boot.key files/boot-keys/private/tpm2-pcr-private-key.pem
 
       # PR builds run the fast ephemeral boot-test (~1.5m). Main/dispatch runs
       # the unified install-test below, which exercises real unencrypted + LUKS2
@@ -357,6 +366,8 @@ jobs:
           path: |
             logs/boot-test/
             install-test-serial.log
+            install-test-luks-serial.log
+            install-test-luks-tpm-serial.log
           retention-days: 7
           if-no-files-found: ignore
 

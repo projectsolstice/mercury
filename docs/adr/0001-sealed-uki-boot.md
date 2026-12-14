@@ -1,6 +1,6 @@
 # 0001: Sealed UKI boot on the composefs backend
 
-Status: accepted (step 1 done, step 2 in progress)
+Status: accepted (steps 1–3 implemented)
 
 ## Context
 
@@ -68,12 +68,24 @@ boot-tested before the next:
   (chunkah rechunking, the fakecap xattr restore) breaks boot. Step 2 must
   prove the digest of the published image equals the one in the UKI.
 
-## Open questions
+## Resolved design choices
 
-- Does chunkah preserve every attribute the composefs digest covers, or must
-  ukify run on chunkah's output?
-- Should step 3 keep PCR 7 in the policy alongside PCR 11, as `signed-boot.bst`
-  does for the initrd phase?
+- **Chunkah & composefs digest:** Chunkah preserves `user.component` and
+  `user.update-interval` xattrs in OCI layers, so `image_rootfs.py label`
+  runs before `bootc container ukify` and `label --uki-only` runs after
+  installing the UKI. `export.sh --verify-uki` proves the unpacked OCI
+  image digest matches the UKI `.cmdline`.
+- **PCR 11 + PCR 7 policy:** Signed builds ship the RSA-2048 public key at
+  `/usr/lib/systemd/tpm2-pcr-public-key.pem` (private key in CI secret
+  `MERCURY_PCR_SIGNING_KEY`, generated via `just pcr-keygen`) and sign
+  `--phases enter-initrd` only (matching GNOME OS's rootfs key). Both
+  `mercury-oobe-finish` and `mercury-secure-boot` enroll LUKS2 volumes with
+  `--tpm2-public-key=/usr/lib/systemd/tpm2-pcr-public-key.pem
+  --tpm2-public-key-pcrs=11 --tpm2-pcrs=7 --tpm2-pcrlock=`.
+- **Policy-change recovery:** When PCR 7 changes (Secure Boot toggle, MOK
+  change, firmware update) or the PCR signing key rotates, initrd falls back
+  to the LUKS passphrase or recovery key; once booted,
+  `sudo /usr/libexec/mercury-secure-boot reseal` re-enrolls the TPM2 slot.
 
 [bootc-composefs(7)]: https://github.com/bootc-dev/bootc/blob/v1.17.3/docs/src/bootc-composefs.7.md
 [sealed images]: https://github.com/bootc-dev/bootc/blob/v1.17.3/docs/src/building/bootc-sealed-images.7.md

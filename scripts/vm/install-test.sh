@@ -10,21 +10,27 @@ disk="${base_dir}/install-test.raw"
 luks_disk="${base_dir}/install-test-luks.raw"
 log="${base_dir}/install-test-serial.log"
 luks_log="${base_dir}/install-test-luks-serial.log"
+luks_tpm_log="${base_dir}/install-test-luks-tpm-serial.log"
 vars="${base_dir}/install-test-vars.fd"
 luks_vars="${base_dir}/install-test-luks-vars.fd"
 mok_der="${base_dir}/install-test-mok.der"
-rm -f "$disk" "$luks_disk" "$log" "$luks_log" "$vars" "$luks_vars" "$mok_der"
+tpm_dir="${base_dir}/.install-test-swtpm"
+rm -f "$disk" "$luks_disk" "$log" "$luks_log" "$luks_tpm_log" "$vars" "$luks_vars" "$mok_der"
+rm -rf "$tpm_dir"
 source scripts/vm/firmware.sh
 fallocate -l 30G "$disk"
 
 lo=""
 lo_luks=""
 qpid=""
+tpm_pid=""
 cleanup_install_test() {
     [ -n "$qpid" ] && $SUDO_CMD kill "$qpid" 2>/dev/null || true
+    [ -n "$tpm_pid" ] && $SUDO_CMD kill "$tpm_pid" 2>/dev/null || true
     [ -n "$lo" ] && $SUDO_CMD losetup -d "$lo" 2>/dev/null || true
     [ -n "$lo_luks" ] && $SUDO_CMD losetup -d "$lo_luks" 2>/dev/null || true
     rm -f "$luks_disk" "$luks_vars" "$mok_der"
+    $SUDO_CMD rm -rf "$tpm_dir"
 }
 trap cleanup_install_test EXIT
 
@@ -58,6 +64,34 @@ if (( ! sb_active )); then
     cp "$vars" "$luks_vars"
 fi
 
+tpm_active=0
+if (( sb_active )) && command -v swtpm >/dev/null 2>&1; then
+    tpm_active=1
+    mkdir -p "$tpm_dir"
+fi
+
+start_swtpm() {
+    local sock="$tpm_dir/swtpm.sock"
+    $SUDO_CMD rm -f "$sock"
+    $SUDO_CMD swtpm socket --tpm2 --tpmstate "dir=$tpm_dir" \
+        --ctrl "type=unixio,path=$sock" --log level=0 &
+    tpm_pid=$!
+    for _ in {1..50}; do
+        [[ -S $sock ]] && return 0
+        sleep 0.1
+    done
+    echo "FAIL: swtpm socket did not appear at $sock" >&2
+    exit 1
+}
+
+stop_swtpm() {
+    if [[ -n $tpm_pid ]]; then
+        $SUDO_CMD kill "$tpm_pid" 2>/dev/null || true
+        wait "$tpm_pid" 2>/dev/null || true
+        tpm_pid=""
+    fi
+}
+
 install_disk() {
     local device=$1
     shift
@@ -80,6 +114,7 @@ stage_verify_unit() {
         -v "${PWD}/scripts/vm/verify.service:/run/mercury-install-verify.service:ro" \
         -e "EXPECT_SB=${sb_active}" \
         -e "EXPECT_LUKS=${encrypted}" \
+        -e "EXPECT_TPM_ENROLL=$(( encrypted && tpm_active ))" \
         -e "DEV=${device}" \
         --security-opt label=type:unconfined_t \
         --entrypoint /bin/bash "${target[@]}" -euo pipefail -c '
@@ -112,6 +147,7 @@ stage_verify_unit() {
             ln -sf ../mercury-install-verify.service "$deploy/etc/systemd/system/graphical.target.wants/mercury-install-verify.service"
             [[ $EXPECT_SB == 1 ]] && : >"$deploy/etc/mercury-expect-secure-boot"
             [[ $EXPECT_LUKS == 1 ]] && : >"$deploy/etc/mercury-expect-luks"
+            [[ $EXPECT_TPM_ENROLL == 1 ]] && : >"$deploy/etc/mercury-enroll-tpm2-test"
             # Keep agetty from hanging up or resetting the verifier tty at login.
             ln -sfn /dev/null "$deploy/etc/systemd/system/serial-getty@ttyS0.service"
             sync
@@ -205,7 +241,24 @@ stage_verify_unit "$lo" 0
 $SUDO_CMD losetup -d "$lo"; lo=""
 
 boot_and_verify "unencrypted" "$disk" "$vars" "$log"
-boot_and_verify "LUKS2" "$luks_disk" "$luks_vars" "$luks_log" \
-    -smbios "type=11,value=io.systemd.credential:cryptsetup.passphrase=mercury-test-passphrase"
+if (( tpm_active )); then
+    tpm_qemu_args=(
+        -chardev "socket,id=chrtpm,path=$tpm_dir/swtpm.sock"
+        -tpmdev emulator,id=tpm0,chardev=chrtpm
+        -device tpm-tis,tpmdev=tpm0
+    )
+    start_swtpm
+    boot_and_verify "LUKS2 (passphrase + TPM2 enroll)" "$luks_disk" "$luks_vars" "$luks_log" \
+        "${tpm_qemu_args[@]}" \
+        -smbios "type=11,value=io.systemd.credential:cryptsetup.passphrase=mercury-test-passphrase"
+    stop_swtpm
+    start_swtpm
+    boot_and_verify "LUKS2 (TPM2 PCR 11+7 auto-unlock)" "$luks_disk" "$luks_vars" "$luks_tpm_log" \
+        "${tpm_qemu_args[@]}"
+    stop_swtpm
+else
+    boot_and_verify "LUKS2" "$luks_disk" "$luks_vars" "$luks_log" \
+        -smbios "type=11,value=io.systemd.credential:cryptsetup.passphrase=mercury-test-passphrase"
+fi
 rm -f "$luks_disk"
 echo "PASS: unencrypted and LUKS2 UKI installs boot to graphical.target + OOBE on composefs and pass all runtime checks"

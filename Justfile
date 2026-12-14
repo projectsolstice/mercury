@@ -99,6 +99,20 @@ secure-boot-keygen $kind="release":
     openssl x509 -in "$cert" -noout -subject -enddate -fingerprint -sha256
 
 [group('maintain')]
+[doc('Generate a TPM2 PCR 11 signing key pair (RSA-2048)')]
+pcr-keygen:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    priv=files/boot-keys/private/tpm2-pcr-private-key.pem
+    pub=files/boot-keys/pcr/tpm2-pcr-public-key.pem
+    [[ ! -e "$priv" && ! -e "$pub" ]] || { echo "Refusing to overwrite $priv or $pub" >&2; exit 1; }
+    mkdir -p "$(dirname "$priv")" "$(dirname "$pub")"
+    (umask 077 && openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 -out "$priv")
+    openssl pkey -in "$priv" -pubout -out "$pub"
+    chmod 644 "$pub"
+    openssl pkey -pubin -in "$pub" -outform DER | sha256sum | awk '{print "SHA256:" $1}'
+
+[group('maintain')]
 [doc('Update CI-managed source pins locally (never commits)')]
 [positional-arguments]
 update-sources *FLAGS:

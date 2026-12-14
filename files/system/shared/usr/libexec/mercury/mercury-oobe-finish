@@ -15,6 +15,7 @@ DEFAULT_RUN_DIR = Path("/run/mercury")
 DEFAULT_HOMED_DIR = Path("/var/lib/systemd/home")
 DEFAULT_PASSWD = Path("/etc/passwd")
 DEFAULT_HANDOFF_FILE = Path("/etc/mercury/install-handoff.json")
+DEFAULT_TPM2_PCR_PUBLIC_KEY = Path("/usr/lib/systemd/tpm2-pcr-public-key.pem")
 SECURE_BOOT_HELPER = Path("/usr/libexec/mercury-secure-boot")
 
 
@@ -67,6 +68,7 @@ def enroll_tpm2(
     pcrs: str = "7",
     runner=subprocess.run,
     tpm_path: Path = Path("/dev/tpmrm0"),
+    pcr_public_key: Path = DEFAULT_TPM2_PCR_PUBLIC_KEY,
 ) -> list[str]:
     if not tpm_path.exists():
         raise OobeFinishError(f"TPM2 device not found at {tpm_path}")
@@ -76,8 +78,17 @@ def enroll_tpm2(
     env = os.environ.copy()
     if passphrase is not None:
         env["PASSWORD"] = passphrase.decode("utf-8")
+    pcr_args = (
+        [f"--tpm2-public-key={pcr_public_key}", "--tpm2-public-key-pcrs=11"]
+        if pcr_public_key.is_file()
+        else []
+    )
     for dev in luks_devs:
-        _run_checked(["systemd-cryptenroll", "--tpm2-device=auto", f"--tpm2-pcrs={pcrs}", dev], runner=runner, env=env)
+        _run_checked(
+            ["systemd-cryptenroll", "--tpm2-device=auto", *pcr_args, f"--tpm2-pcrs={pcrs}", "--tpm2-pcrlock=", dev],
+            runner=runner,
+            env=env,
+        )
     return luks_devs
 
 
@@ -109,6 +120,7 @@ def finish_oobe(
     passwd_path: Path = DEFAULT_PASSWD,
     enroll_tpm: bool = False,
     tpm_pcrs: str = "7",
+    tpm_pcr_public_key: Path = DEFAULT_TPM2_PCR_PUBLIC_KEY,
     passphrase: bytes | None = None,
     enroll_sb: bool = False,
     require_root: bool = True,
@@ -125,7 +137,17 @@ def finish_oobe(
     if not has_human_user(homed_dir=homed_dir, passwd_path=passwd_path):
         raise OobeFinishError("refusing to complete OOBE before at least one user account exists")
 
-    tpm_devices = enroll_tpm2(passphrase=passphrase, pcrs=tpm_pcrs, runner=runner, tpm_path=tpm_path) if enroll_tpm else []
+    tpm_devices = (
+        enroll_tpm2(
+            passphrase=passphrase,
+            pcrs=tpm_pcrs,
+            runner=runner,
+            tpm_path=tpm_path,
+            pcr_public_key=tpm_pcr_public_key,
+        )
+        if enroll_tpm
+        else []
+    )
     sb_enrolled = enroll_secure_boot(helper=sb_helper, runner=runner) if enroll_sb else False
 
     complete_marker = state_dir / "oobe-complete"
@@ -144,6 +166,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--enroll-tpm2", action="store_true")
     parser.add_argument("--tpm2-pcrs", default="7")
+    parser.add_argument("--tpm2-public-key", type=Path, default=DEFAULT_TPM2_PCR_PUBLIC_KEY)
     parser.add_argument("--passphrase-fd", type=int, default=None)
     parser.add_argument("--enroll-secure-boot", action="store_true")
     parser.add_argument("--json", action="store_true", dest="as_json")
@@ -156,7 +179,8 @@ def main(argv: list[str] | None = None) -> int:
         passphrase = read_passphrase_fd(args.passphrase_fd) if args.passphrase_fd is not None else None
         result = finish_oobe(
             state_dir=args.state_dir, run_dir=args.run_dir, homed_dir=args.homed_dir, passwd_path=args.passwd,
-            enroll_tpm=args.enroll_tpm2, tpm_pcrs=args.tpm2_pcrs, passphrase=passphrase, enroll_sb=args.enroll_secure_boot,
+            enroll_tpm=args.enroll_tpm2, tpm_pcrs=args.tpm2_pcrs, tpm_pcr_public_key=args.tpm2_public_key,
+            passphrase=passphrase, enroll_sb=args.enroll_secure_boot,
         )
     except (OobeFinishError, subprocess.CalledProcessError, OSError) as exc:
         if args.as_json:

@@ -142,8 +142,10 @@ class TestOobeFinish(unittest.TestCase):
         (self.run_dir / "oobe-active").write_text("", encoding="utf-8")
         (self.homed_dir / "sid.identity").write_text("{}", encoding="utf-8")
         fake_tpm, fake_sb = self.root / "tpmrm0", self.root / "mercury-secure-boot"
+        fake_pcr_pub = self.root / "tpm2-pcr-public-key.pem"
         fake_tpm.write_text("", encoding="utf-8")
         fake_sb.write_text("#!/bin/sh\n", encoding="utf-8")
+        fake_pcr_pub.write_text("-----BEGIN PUBLIC KEY-----\n", encoding="utf-8")
         calls: list[list[str]] = []
 
         def fake_run(cmd, **kwargs):
@@ -155,11 +157,45 @@ class TestOobeFinish(unittest.TestCase):
             return subprocess.CompletedProcess(cmd, 0, stdout="ok\n", stderr="")
 
         res = self._finish(enroll_tpm=True, passphrase=b"secret-pass", enroll_sb=True,
-                           runner=fake_run, tpm_path=fake_tpm, sb_helper=fake_sb)
+                           runner=fake_run, tpm_path=fake_tpm, sb_helper=fake_sb,
+                           tpm_pcr_public_key=fake_pcr_pub)
         self.assertEqual(res["tpm2_enrolled_devices"], ["/dev/vda2"])
         self.assertTrue(res["secure_boot_enrolled"])
-        self.assertIn(["systemd-cryptenroll", "--tpm2-device=auto", "--tpm2-pcrs=7", "/dev/vda2"], calls)
+        self.assertIn(
+            [
+                "systemd-cryptenroll",
+                "--tpm2-device=auto",
+                f"--tpm2-public-key={fake_pcr_pub}",
+                "--tpm2-public-key-pcrs=11",
+                "--tpm2-pcrs=7",
+                "--tpm2-pcrlock=",
+                "/dev/vda2",
+            ],
+            calls,
+        )
         self.assertIn([str(fake_sb), "enroll", "--yes"], calls)
+
+    def test_tpm2_enrollment_falls_back_without_pcr_pubkey(self) -> None:
+        fake_tpm = self.root / "tpmrm0"
+        fake_tpm.write_text("", encoding="utf-8")
+        calls: list[list[str]] = []
+
+        def fake_run(cmd, **kwargs):
+            calls.append(cmd)
+            if cmd[0] == "lsblk":
+                return subprocess.CompletedProcess(cmd, 0, stdout="/dev/vda2 crypto_LUKS\n", stderr="")
+            return subprocess.CompletedProcess(cmd, 0, stdout="ok\n", stderr="")
+
+        oobe_finish.enroll_tpm2(
+            passphrase=b"pw",
+            runner=fake_run,
+            tpm_path=fake_tpm,
+            pcr_public_key=self.root / "missing.pem",
+        )
+        self.assertIn(
+            ["systemd-cryptenroll", "--tpm2-device=auto", "--tpm2-pcrs=7", "--tpm2-pcrlock=", "/dev/vda2"],
+            calls,
+        )
 
 
 class TestGreetdAndFlatpakNotify(unittest.TestCase):
