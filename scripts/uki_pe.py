@@ -58,9 +58,22 @@ def extract_section(path: Path, section: str) -> bytes:
     return data
 
 
+def find_ukis(root: Path) -> list[Path]:
+    """Return sorted non-addon UKI images under <root>/boot/EFI/Linux."""
+    uki_dir = root / "boot/EFI/Linux"
+    if not uki_dir.is_dir():
+        return []
+    return sorted(p for p in uki_dir.glob("*.efi") if not p.name.endswith(".addon.efi"))
+
+
+def decode_section_text(data: bytes) -> str:
+    """Decode a NUL-padded UTF-8 PE section payload (such as .cmdline)."""
+    return data.rstrip(b"\0").decode("utf-8").strip()
+
+
 def read_cmdline(path: Path) -> str:
     """Return the decoded .cmdline string from a UKI PE image."""
-    return extract_section(path, ".cmdline").rstrip(b"\0").decode("utf-8").strip()
+    return decode_section_text(extract_section(path, ".cmdline"))
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -72,7 +85,7 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     data = extract_section(args.uki, args.section)
     if args.text:
-        text = data.rstrip(b"\0").decode("utf-8").strip()
+        text = decode_section_text(data)
         if args.output:
             args.output.write_text(text + "\n", encoding="utf-8")
         else:

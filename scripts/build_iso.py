@@ -18,9 +18,9 @@ except ImportError:
     zstd = None
 
 try:
-    from scripts.uki_pe import extract_section
+    from scripts.uki_pe import extract_section, find_ukis
 except ImportError:
-    from uki_pe import extract_section
+    from uki_pe import extract_section, find_ukis
 
 DEFAULT_IMAGE = "localhost/mercury:latest"
 DEFAULT_LABEL = "MERCURY_LIVE"
@@ -143,10 +143,9 @@ def render_loader_configs():
 
 
 def kernel_files(root, scratch=None):
-    uki_dir = root / "boot/EFI/Linux"
-    ukis = sorted(p for p in uki_dir.glob("*.efi") if not p.name.endswith(".addon.efi")) if uki_dir.is_dir() else []
+    ukis = find_ukis(root)
     if len(ukis) > 1:
-        raise ValueError(f"Expected one UKI under {uki_dir}, found {len(ukis)}")
+        raise ValueError(f"Expected one UKI under {root / 'boot/EFI/Linux'}, found {len(ukis)}")
     if len(ukis) == 1:
         if scratch is None:
             raise ValueError("Extracting kernel files from a UKI requires a scratch directory")

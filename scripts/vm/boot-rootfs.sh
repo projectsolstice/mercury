@@ -25,7 +25,12 @@ cleanup() {
     exit "$status"
 }
 trap cleanup EXIT
-ukis=("$root"/boot/EFI/Linux/*.efi)
+shopt -s nullglob
+ukis=()
+for f in "$root"/boot/EFI/Linux/*.efi; do
+    [[ -f $f && $f != *.addon.efi ]] && ukis+=("$f")
+done
+shopt -u nullglob
 if [[ ${#ukis[@]} == 1 && -s ${ukis[0]} ]]; then
     kernel_path="$work/vmlinuz"
     python3 -I scripts/uki_pe.py "${ukis[0]}" .linux "$kernel_path"

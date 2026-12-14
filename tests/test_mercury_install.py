@@ -1,6 +1,6 @@
 """Unit tests for the offline installer. All storage commands are mocked."""
 
-from contextlib import ExitStack, redirect_stdout
+from contextlib import ExitStack, redirect_stderr, redirect_stdout
 from importlib.machinery import SourceFileLoader
 from importlib.util import module_from_spec, spec_from_loader
 import io
@@ -261,7 +261,7 @@ class InstallTests(unittest.TestCase):
         argv = [
             "run", "--json", "--disk", self.target_disk, "--hostname", "mercury-lab",
             "--esp-size-mib", "768", "--source-imgref", f"oci:{self.source}:latest",
-            "--extra-karg", "quiet", "--extra-karg", "loglevel=3", *extra,
+            *extra,
         ]
         with ExitStack() as patches:
             patches.enter_context(patch.object(installer, "WIFI_DIRECTORY", self.profiles))
@@ -332,12 +332,13 @@ class InstallTests(unittest.TestCase):
         self.assertIn(("blkid", "-s", "UUID", "-o", "value", root_block), commands)
         self.assertIn(("mount", "-t", "btrfs", "-o", "compress=zstd:1", root_block, str(self.mnt)), commands)
         self.assertIn(("mount", "-t", "vfat", esp, str(self.mnt / "boot/efi")), commands)
-        kargs.extend(("--karg", "quiet", "--karg", "loglevel=3"))
         self.assertIn((
             "bootc", "install", "to-filesystem", "--source-imgref", f"oci:{self.source}:latest",
             "--target-imgref", "ghcr.io/projectsolstice/mercury:latest", "--bootloader", "systemd",
-            "--skip-fetch-check", "--skip-finalize", *kargs, str(self.mnt),
+            "--skip-fetch-check", "--skip-finalize", str(self.mnt),
         ), commands)
+        bootc_install = next(c for c in commands if c[:2] == ("bootc", "install") and c[2] == "to-filesystem")
+        self.assertNotIn("--karg", bootc_install)
         self.assertIn(("bootc", "install", "mount", "--sysroot", str(self.mnt),
                        "--latest", str(self.deploy)), commands)
         self.assertEqual(commands[-(len(cleanup) + 2):], [
@@ -354,6 +355,11 @@ class InstallTests(unittest.TestCase):
             "etc/hostname": (b"mercury-lab\n", 0o644),
             "etc/mercury/install-handoff.json": (expected_handoff, 0o644),
         })
+
+    def test_extra_karg_flag_is_rejected(self):
+        with io.StringIO() as err, redirect_stderr(err), self.assertRaises(SystemExit) as ctx:
+            installer.parse_args(["run", "--disk", "/dev/vda", "--extra-karg", "quiet"])
+        self.assertEqual(ctx.exception.code, 2)
 
     def test_unencrypted_install(self):
         self.assert_install(False)

@@ -28,6 +28,16 @@ verify_guest() {
         check composefs-cmdline 'grep -qE "(^| )composefs(\.digest)?=" /proc/cmdline'
         check oobe-active 'test -f /run/mercury/oobe-active'
         check fs-verity-clean '! dmesg | grep -q "fs-verity.*FILE CORRUPTED"'
+        if [[ -f /usr/lib/bootc/kargs.d/20-lockdown.toml ]]; then
+            check lockdown-cmdline 'grep -qw lockdown=integrity /proc/cmdline'
+            check lockdown-active 'grep -Fq "[integrity]" /sys/kernel/security/lockdown'
+        fi
+        if [[ -f /etc/mercury-expect-secure-boot ]]; then
+            check secure-boot-active 'od -An -tx1 /sys/firmware/efi/efivars/SecureBoot-* | tr -d " \n" | grep -q "01$"'
+        fi
+        if [[ -f /etc/mercury-expect-luks ]]; then
+            check luks-root-active 'test -b /dev/mapper/root'
+        fi
     fi
     check bootc 'bootc status'
     check zram 'test -e /sys/block/zram0'

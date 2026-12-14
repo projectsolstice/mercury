@@ -7,6 +7,10 @@ import os
 from pathlib import Path
 import re
 import stat
+import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from uki_pe import find_ukis
 
 
 def children(directory):
@@ -176,8 +180,7 @@ def _is_split_kernel_path(rel):
 
 def verify(root, metadata):
     """Verify modes, ownership, hardlinks, xattrs, and boot mount points."""
-    uki_dir = root / "boot/EFI/Linux"
-    ukis = sorted(p for p in uki_dir.glob("*.efi") if not p.name.endswith(".addon.efi")) if uki_dir.is_dir() else []
+    ukis = find_ukis(root)
     has_uki = bool(ukis)
     root_info = root.lstat()
     for uki in ukis:

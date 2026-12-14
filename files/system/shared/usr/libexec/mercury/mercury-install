@@ -433,8 +433,6 @@ def install(args, stage):
                  "--skip-fetch-check", "--skip-finalize"]
         if args.generic_image:
             bootc.append("--generic-image")
-        for karg in args.extra_karg:
-            bootc.extend(("--karg", karg))
         stopped = threading.Event()
         reporter = threading.Thread(target=report_copy_activity, args=(mnt, stage, stopped, oci_source_bytes(args.source_imgref)))
         reporter.start()
@@ -473,7 +471,6 @@ def parse_args(argv):
     run.add_argument("--target-imgref", default=DEFAULT_TARGET)
     run.add_argument("--hostname")
     run.add_argument("--esp-size-mib", type=int, default=DEFAULT_ESP_MIB)
-    run.add_argument("--extra-karg", action="append", default=[])
     run.add_argument("--no-wifi-handoff", action="store_true")
     run.add_argument("--allow-loop", action="store_true")
     run.add_argument("--generic-image", action="store_true")

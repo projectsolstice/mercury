@@ -8,10 +8,10 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class ExportTests(unittest.TestCase):
-    def run_export(self, fail=False, ci=True, signing=False, digest_mismatch=False, missing_key=False):
+    def run_export(self, *, ci=True, signing=False, failure=None):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            if signing and not missing_key:
+            if signing and failure != "missing_key":
                 (root / "files/boot-keys/private").mkdir(parents=True)
                 (root / "files/boot-keys/modules").mkdir(parents=True)
                 (root / "files/boot-keys/private/secure-boot.key").write_text("KEY")
@@ -20,8 +20,7 @@ class ExportTests(unittest.TestCase):
                 image=mercury:latest SUDO_CMD="" chunkah_image=chunkah:test
                 OCI_IMAGE_CREATED="" OCI_IMAGE_REVISION=revision OCI_IMAGE_VERSION=release
                 secure_boot_signing=$4
-                fail=$2
-                mismatch=$5
+                failure=$2
                 fixture() {
                     mkdir -p "$1/rootfs"
                     echo ownership >"$1/ownership.tsv"
@@ -33,14 +32,14 @@ class ExportTests(unittest.TestCase):
                     if [[ $2 == scripts/uki_pe.py ]]; then
                         local extra=""
                         [[ $secure_boot_signing == true ]] && extra=" lockdown=integrity"
-                        if [[ $mismatch == 1 ]]; then
+                        if [[ $failure == digest ]]; then
                             echo "quiet composefs.digest=v1-sha512-12:bad$extra"
                         else
                             echo "quiet composefs.digest=v1-sha512-12:deadbeef$extra"
                         fi
                         return 0
                     fi
-                    [[ $3 != verify || $fail == 0 ]] || return 42
+                    [[ $3 != verify || $failure != verify ]] || return 42
                 }
                 podman() {
                     echo "$@" >>calls
@@ -76,12 +75,12 @@ class ExportTests(unittest.TestCase):
                 else
                     source "$script"
                 fi
-            ''', "export", str(ROOT / "scripts/export.sh"), str(int(fail)), str(int(ci)),
-                "true" if signing else "false", str(int(digest_mismatch))],
+            ''', "export", str(ROOT / "scripts/export.sh"), failure or "", str(int(ci)),
+                "true" if signing else "false"],
                 cwd=tmp, text=True, capture_output=True)
-            expected_rc = 1 if (missing_key or digest_mismatch) else (42 if fail else 0)
+            expected_rc = {"verify": 42, "digest": 1, "missing_key": 1}.get(failure, 0)
             self.assertEqual(result.returncode, expected_rc, result.stderr)
-            if missing_key:
+            if failure == "missing_key":
                 self.assertIn("secure_boot_signing=true requires", result.stderr)
                 return ""
             calls = (root / "calls").read_text()
@@ -93,7 +92,7 @@ class ExportTests(unittest.TestCase):
                 return calls
             self.assertEqual(list(root.glob(".build-out.*")), [])
             self.assertIn("image umount final", calls)
-            if fail or digest_mismatch:
+            if failure:
                 self.assertNotIn("tag final", calls)
             else:
                 self.assertLess(calls.index(" restore "), calls.index(" label "))
@@ -120,13 +119,13 @@ class ExportTests(unittest.TestCase):
         self.assertIn("/run/secrets/secure-boot.crt:ro", calls)
 
     def test_signing_fails_closed_without_key(self):
-        self.run_export(signing=True, missing_key=True)
+        self.run_export(signing=True, failure="missing_key")
 
     def test_failed_verification_does_not_retag(self):
-        self.run_export(fail=True, ci=False)
+        self.run_export(ci=False, failure="verify")
 
     def test_digest_mismatch_does_not_retag(self):
-        self.run_export(digest_mismatch=True, ci=False)
+        self.run_export(ci=False, failure="digest")
 
     def test_local_export_performs_own_checkout_and_verifies_digest(self):
         calls = self.run_export(ci=False)

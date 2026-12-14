@@ -49,10 +49,10 @@ copy_path() {
 # shellcheck disable=SC2016
 if [[ -n $cid ]]; then
     uki=$("${podman[@]}" run --rm --pull=never --network=none --entrypoint /bin/sh "$image" \
-        -ec 'set -- /boot/EFI/Linux/*.efi; test "$#" = 1 && test -s "$1"; echo "$1"')
+        -ec 'found=""; count=0; for f in /boot/EFI/Linux/*.efi; do case "$f" in *.addon.efi) continue ;; esac; test -s "$f" || continue; found=$f; count=$((count + 1)); done; test "$count" = 1; echo "$found"')
 else
     uki=$("${sudo_cmd[@]}" sh -ec \
-        'root=$1; set -- "$root"/boot/EFI/Linux/*.efi; test "$#" = 1 && test -s "$1"; echo "${1#"$root"}"' \
+        'root=$1; found=""; count=0; for f in "$root"/boot/EFI/Linux/*.efi; do case "$f" in *.addon.efi) continue ;; esac; test -s "$f" || continue; found=$f; count=$((count + 1)); done; test "$count" = 1; echo "${found#"$root"}"' \
         _ "$image")
 fi
 mkdir -p esp/EFI/BOOT esp/EFI/Linux esp/loader/entries
@@ -107,16 +107,22 @@ PYTHON
     fi
     echo "Testing Secure Boot ($mode)"
     prepare_vars "$mode.fd" "${args[@]}"
+    rm -f serial ovmf.log
     rc=0
     "${sudo_cmd[@]}" timeout "$limit" qemu-system-x86_64 -enable-kvm -machine q35,smm=on -cpu host -m 1024 \
         -global driver=cfi.pflash01,property=secure,value=on \
         -drive "if=pflash,format=raw,readonly=on,file=$code" \
         -drive "if=pflash,format=raw,file=$mode.fd" -drive format=raw,file=esp.img,if=virtio,snapshot=on \
+        -debugcon file:ovmf.log -global isa-debugcon.iobase=0x402 \
         -net none -display none -serial stdio -no-reboot >serial 2>&1 || rc=$?
     if [[ $mode == enrolled ]]; then
-        # The signed UKI has no root disk in this probe, so timeout (124) after
-        # systemd-boot launches the verified UKI without any security error is expected.
-        if ! grep -Eiq 'Security Violation|Verification failed|Error loading' serial; then
+        # The signed UKI has no root disk in this probe, so QEMU must stay alive
+        # running the booted kernel until timeout (124), with EFI console output
+        # and zero Secure Boot / loader errors (and ExitBootServices in ovmf.log
+        # when the OVMF build emits debugcon output).
+        if [[ $rc -eq 124 && -s serial ]] \
+            && ! grep -Eiq 'Security Violation|Verification failed|Error loading|BdsDxe: failed|Shell>|Boot Manager' serial \
+            && { [[ ! -s ovmf.log ]] || grep -Eiq 'ExitBootServices|mercury\.efi' ovmf.log; }; then
             continue
         fi
     else
