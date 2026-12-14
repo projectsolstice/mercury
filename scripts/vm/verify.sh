@@ -38,14 +38,19 @@ verify_guest() {
         if [[ -f /etc/mercury-expect-luks ]]; then
             check luks-root-active 'test -b /dev/mapper/root'
         fi
-        if [[ -f /etc/mercury-enroll-tpm2-test ]]; then
-            check tpm2-device 'test -c /dev/tpmrm0'
-            check tpm2-pcr-pubkey 'test -s /usr/lib/systemd/tpm2-pcr-public-key.pem'
-            check tpm2-pcr-signature 'test -s /run/systemd/tpm2-pcr-signature.json'
-            check tpm2-pcr11-enroll 'dev=$(lsblk -nrpo PATH,FSTYPE | awk "\$2==\"crypto_LUKS\"{print \$1; exit}") && test -b "$dev" && PASSWORD=mercury-test-passphrase systemd-cryptenroll --tpm2-device=auto --tpm2-public-key=/usr/lib/systemd/tpm2-pcr-public-key.pem --tpm2-public-key-pcrs=11 --tpm2-pcrs=7 --tpm2-pcrlock= "$dev" && rm -f /etc/mercury-enroll-tpm2-test && : >/etc/mercury-expect-tpm2-unlock && sync'
-        elif [[ -f /etc/mercury-expect-tpm2-unlock ]]; then
-            check tpm2-pcr-signature 'test -s /run/systemd/tpm2-pcr-signature.json'
-            check luks-tpm2-token 'dev=$(lsblk -nrpo PATH,FSTYPE | awk "\$2==\"crypto_LUKS\"{print \$1; exit}") && cryptsetup luksDump --dump-json-metadata "$dev" | jq -e "[.tokens[] | select(.type == \"systemd-tpm2\" and .tpm2_pubkey != null and (.[\"tpm2-pcrs\"] | index(7)) != null and (.tpm2_pubkey_pcrs | index(11)) != null)] | length == 1"'
+        if [[ -f /etc/mercury-enroll-tpm2-test || -f /etc/mercury-expect-tpm2-unlock ]]; then
+            local luks_dev
+            luks_dev=$(lsblk -nrpo PATH,FSTYPE | awk '$2=="crypto_LUKS"{print $1; exit}')
+            if [[ -f /etc/mercury-enroll-tpm2-test ]]; then
+                check tpm2-device 'test -c /dev/tpmrm0'
+                check tpm2-pcr-pubkey 'test -s /usr/lib/systemd/tpm2-pcr-public-key.pem'
+                check tpm2-pcr-signature 'test -s /run/systemd/tpm2-pcr-signature.json'
+                check tpm2-pcr11-enroll "test -b '$luks_dev' && PASSWORD=mercury-test-passphrase systemd-cryptenroll --tpm2-device=auto --tpm2-public-key=/usr/lib/systemd/tpm2-pcr-public-key.pem --tpm2-public-key-pcrs=11 --tpm2-pcrs=7 --tpm2-pcrlock= '$luks_dev' && rm -f /etc/mercury-enroll-tpm2-test && : >/etc/mercury-expect-tpm2-unlock && sync"
+            else
+                check tpm2-pcr-signature 'test -s /run/systemd/tpm2-pcr-signature.json'
+                check luks-tpm2-token "cryptsetup luksDump --dump-json-metadata '$luks_dev' | jq -e '[.tokens[] | select(.type == \"systemd-tpm2\" and .tpm2_pubkey != null and (.[\"tpm2-pcrs\"] | index(7)) != null and (.tpm2_pubkey_pcrs | index(11)) != null)] | length == 1'"
+                check tpm2-userspace-unseal-blocked "! cryptsetup open --test-passphrase --token-only '$luks_dev'"
+            fi
         fi
     fi
     check bootc 'bootc status'

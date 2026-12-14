@@ -152,7 +152,7 @@ class TestOobeFinish(unittest.TestCase):
             calls.append(cmd)
             if cmd[0] == "lsblk":
                 return subprocess.CompletedProcess(cmd, 0, stdout="/dev/vda1 vfat\n/dev/vda2 crypto_LUKS\n", stderr="")
-            if cmd[0] == "systemd-cryptenroll":
+            if cmd[0] in ("systemd-cryptenroll", str(fake_sb)):
                 self.assertEqual(kwargs["env"]["PASSWORD"], "secret-pass")
             return subprocess.CompletedProcess(cmd, 0, stdout="ok\n", stderr="")
 
