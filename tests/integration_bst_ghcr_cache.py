@@ -270,6 +270,23 @@ class CacheProxyTest(unittest.TestCase):
             set(FakeRegistry.manifests), {cache.tag_for(new_strong), cache.tag_for(shared_weak)}
         )
 
+    def test_fetch_skips_layer_download_when_root_is_local(self):
+        objects, channel, _ = self.proxy("builder", push=True)
+        art = put_blob(objects, b"already-local-artifact")
+        uri = "urn:fdc:buildstream.build:2020:artifact:gnome/sdk-local/" + "6" * 64
+        remote_asset_pb2_grpc.PushStub(channel).PushBlob(
+            remote_asset_pb2.PushBlobRequest(uris=[uri], blob_digest=art)
+        )
+        FakeRegistry.blobs.clear()
+
+        warm_objects, warm_channel, _ = self.proxy("warm", push=True)
+        put_blob(warm_objects, b"already-local-artifact")
+        resp = remote_asset_pb2_grpc.FetchStub(warm_channel).FetchBlob(
+            remote_asset_pb2.FetchBlobRequest(uris=[uri])
+        )
+        self.assertEqual(resp.status.code, code_pb2.OK)
+        self.assertEqual(resp.blob_digest, art)
+
 
 if __name__ == "__main__":
     unittest.main()

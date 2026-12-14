@@ -61,7 +61,7 @@ cache-proxy $action="start":
         -e CACHE_REPO="${CACHE_REPO:-ghcr.io/projectsolstice/mercury-bst-cache}" \
         -e CACHE_PUSH="${CACHE_PUSH:-0}" \
         -e REGISTRY_USER -e REGISTRY_TOKEN -e CACHE_SOURCE \
-        -e UPSTREAMS="https://gbm.gnome.org:11003,https://cache.freedesktop-sdk.io:11001" \
+        -e UPSTREAMS="${UPSTREAMS-https://gbm.gnome.org:11003,https://cache.freedesktop-sdk.io:11001}" \
         -e USED_LOG=/store/used.log \
         "${bst2_image}" python3 /scripts/bst_ghcr_cache.py >/dev/null
     for _ in $(seq 120); do

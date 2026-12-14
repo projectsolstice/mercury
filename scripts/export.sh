@@ -46,7 +46,9 @@ labels=(
 pack_image() {
     local rootfs=$1 output=$2
     shift 2
-    $SUDO_CMD podman pull --retry 2 --retry-delay 10s "${chunkah_image:?}"
+    if ! $SUDO_CMD podman image exists "${chunkah_image:?}"; then
+        $SUDO_CMD podman pull --retry 2 --retry-delay 10s "$chunkah_image"
+    fi
     $SUDO_CMD podman run --rm --pull never --security-opt label=type:unconfined_t \
         -v "${rootfs}:/chunkah:ro" -v "${output}:/chunkah-output:rw" \
         -e "CHUNKAH_ROOTFS=/chunkah" \

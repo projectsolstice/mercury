@@ -195,6 +195,24 @@ jobs:
           fi
           exit 1
 
+      # Mirror the runtime closure (not build-time deps or composed oci/*
+      # layers) into GHCR before any signing key is staged, so future runs
+      # pull from GHCR instead of gbm.gnome.org.
+      - name: Mirror runtime cache
+        continue-on-error: true
+        env:
+          CACHE_PUSH: '1'
+          UPSTREAMS: ''
+          REGISTRY_USER: ${{ github.actor }}
+          REGISTRY_TOKEN: ${{ github.token }}
+          CACHE_SOURCE: https://github.com/${{ github.repository }}
+          CACHE_PROXY_STORE: ${{ runner.temp }}/cache-proxy
+          BST_FLAGS: --no-interactive --config /src/buildstream-ci.conf
+        run: |
+          trap 'just cache-proxy stop' EXIT
+          just cache-proxy start
+          just bst artifact push --deps run --artifact-remote http://127.0.0.1:50051 oci/layers/mercury-stack.bst
+
       # Read-only cache pass for Secure Boot signing: the signing key is staged
       # locally, so nothing built here may leave the runner. Most artifacts are
       # already in ~/.cache/buildstream from the step above.
@@ -250,7 +268,10 @@ jobs:
           echo "scratch=$scratch" >> "$GITHUB_OUTPUT"
           echo "MERCURY_ROOTFS=$PWD/$scratch/unpacked" >> "$GITHUB_ENV"
           echo "MERCURY_OCI=$PWD/$scratch/output/image" >> "$GITHUB_ENV"
+          sudo podman pull --quiet --retry 2 --retry-delay 10s "$(just --evaluate chunkah_image)" >/dev/null &
+          pull_chunkah=$!
           just bst artifact checkout oci/mercury.bst --directory "/src/$scratch/bundle"
+          wait "$pull_chunkah"
 
       - name: Remove Secure Boot key
         if: always() && env.SIGN == 'true'

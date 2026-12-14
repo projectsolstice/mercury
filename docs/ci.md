@@ -19,7 +19,7 @@ Workflow YAML under `.github/workflows/` is the source of truth.
 `just cache-proxy` runs `scripts/bst_ghcr_cache.py` on localhost: a Remote Asset / CAS / ByteStream gRPC server storing one zstd pack per artifact in `ghcr.io/projectsolstice/mercury-bst-cache` (tagged by SHA-256 of the Remote Asset URI).
 
 - **Lazy pulls & incremental pushes**: packs download on demand and upload immediately after each build; `main` dispatches up to 3 continuations if a cold build hits the time budget.
-- **Mercury-only, artifacts-only**: skips artifacts already served by `gbm.gnome.org` or `cache.freedesktop-sdk.io`, and refuses source pushes (so local checkout files / Secure Boot keys never leave the runner).
+- **Mercury-only slices, runtime upstream mirror**: slice builds skip artifacts already served by `gbm.gnome.org` or `cache.freedesktop-sdk.io` (avoiding build-only deps like LLVM/Rust) and refuse all source pushes. After `Build image` (before any signing key is staged), `image` mirrors `oci/layers/mercury-stack.bst`'s runtime closure into GHCR so subsequent runs pull from GHCR instead of `gbm.gnome.org`.
 - **Parallel slices**: `kernel`, `desktop`, and `userland` push unsigned artifacts in parallel before `image` assembles `oci/mercury.bst`. The `desktop` and `userland` slices extract Mercury packages from the evaluated runtime graph and build them with `--deps none` (BuildStream still resolves build dependencies on misses); `kernel` builds the full unsigned boot layer. The `image` job pulls the complete runtime closure once for assembly.
 
 ## Final image job

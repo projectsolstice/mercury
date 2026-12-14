@@ -28,6 +28,7 @@ class ExportTests(unittest.TestCase):
                 podman() {
                     echo "$@" >>calls
                     case "$1 $2" in
+                        'image exists') return 1 ;;
                         'pull --quiet') echo sha256:final ;;
                         'image mount') echo /mounted ;;
                     esac
