@@ -9,9 +9,6 @@ import re
 import stat
 import sys
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-from uki_pe import find_ukis
-
 
 def children(directory):
     # Sorted traversal makes the metadata and hardlink representatives stable.
@@ -180,6 +177,11 @@ def _is_split_kernel_path(rel):
 
 def verify(root, metadata):
     """Verify modes, ownership, hardlinks, xattrs, and boot mount points."""
+    scripts_dir = str(Path(__file__).resolve().parent)
+    if scripts_dir not in sys.path:
+        sys.path.insert(0, scripts_dir)
+    from uki_pe import find_ukis
+
     ukis = find_ukis(root)
     has_uki = bool(ukis)
     root_info = root.lstat()
@@ -248,6 +250,11 @@ def main():
     elif args.command == "merge":
         merge(args.bundle, args.owners, args.allow_prefix, args.require_base_path)
     elif args.command == "verify":
+        # Import uki_pe before chrooting into the target rootfs.
+        scripts_dir = str(Path(__file__).resolve().parent)
+        if scripts_dir not in sys.path:
+            sys.path.insert(0, scripts_dir)
+        import uki_pe  # noqa: F401
         with args.metadata.open() as metadata:
             os.chroot(args.root)
             os.chdir("/")
