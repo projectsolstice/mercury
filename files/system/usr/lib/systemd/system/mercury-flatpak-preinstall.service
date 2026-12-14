@@ -1,16 +1,25 @@
-# Installs /usr/share/flatpak/preinstall.d lists from Flathub. Started by its
-# timer and NetworkManager dispatcher, never by multi-user.target, so it stays
-# off the boot path.
 [Unit]
 Description=Install Mercury's default Flatpaks
-Wants=network-online.target
-After=network-online.target
+Documentation=man:flatpak-preinstall(1)
 ConditionKernelCommandLine=!mercury.live=1
+# Keep the downloads out of multi-user.target's boot ordering.
+DefaultDependencies=no
+Requires=sysinit.target
+Wants=network-online.target
+After=sysinit.target basic.target network-online.target
+Conflicts=shutdown.target
+Before=shutdown.target
+StartLimitIntervalSec=10min
+StartLimitBurst=3
 
 [Service]
 Type=oneshot
-ExecCondition=/bin/sh -c 'flatpak preinstall --help >/dev/null 2>&1'
-ExecStart=/usr/libexec/mercury/flatpak-preinstall
+ExecStart=/usr/bin/flatpak preinstall --system -y --noninteractive
+Restart=on-failure
+RestartSec=30s
 Nice=19
 IOSchedulingClass=idle
 CPUWeight=20
+
+[Install]
+WantedBy=multi-user.target

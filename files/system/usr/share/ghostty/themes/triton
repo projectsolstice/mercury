@@ -1,0 +1,23 @@
+# Fallback until Triton writes the per-user wallpaper palette.
+background = #0e1415
+foreground = #dde4e4
+cursor-color = #80d4db
+selection-background = #004f54
+selection-foreground = #9df0f7
+
+palette = 0=#252b2c
+palette = 1=#fd956b
+palette = 2=#55c67c
+palette = 3=#c1b31b
+palette = 4=#70b6f9
+palette = 5=#d698ff
+palette = 6=#00c4c8
+palette = 7=#bec8c9
+palette = 8=#899393
+palette = 9=#febea4
+palette = 10=#71e396
+palette = 11=#ddcf3b
+palette = 12=#a8d0fb
+palette = 13=#e6bcff
+palette = 14=#00e2e7
+palette = 15=#dde4e4

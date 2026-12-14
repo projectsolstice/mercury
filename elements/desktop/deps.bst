@@ -10,6 +10,8 @@ depends:
 # launches as a separate runtime dependency.
 - gnome-build-meta.bst:sdk/xwayland-satellite.bst
 - freedesktop-sdk.bst:components/xwayland.bst
+# The SPICE virtio port activates the daemon socket in supported guests.
+- gnome-build-meta.bst:freedesktop-sdk-extra.bst:components/spice-vdagent.bst
 - desktop/greetd.bst
 - desktop/triton.bst
 - freedesktop-sdk.bst:components/procps.bst

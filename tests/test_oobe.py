@@ -225,41 +225,11 @@ class TestGreetdAndFlatpakNotify(unittest.TestCase):
             self.assertEqual(proc.returncode, 0, proc.stderr)
             self.assertIn("triton-oobe-niri.kdl", (root / "niri.log").read_text())
 
-    def test_flatpak_notify_once_per_stamp(self) -> None:
-        with tempfile.TemporaryDirectory() as td:
-            root = Path(td)
-            state_dir, xdg_state, fake_bin = root / "state", root / "xdg-state", root / "bin"
-            for d in (state_dir, xdg_state, fake_bin):
-                d.mkdir()
-            notify_log = root / "notify.log"
-            ns = fake_bin / "notify-send"
-            ns.write_text('#!/bin/sh\n[ "${NOTIFY_SEND_FAILS:-0}" = 1 ] && exit 1\nprintf "%s\n" "$*" >> "$NOTIFY_LOG"\n')
-            ns.chmod(0o755)
-            env = {"PATH": f"{fake_bin}:/usr/bin:/bin", "MERCURY_STATE_DIR": str(state_dir),
-                   "XDG_STATE_HOME": str(xdg_state), "NOTIFY_LOG": str(notify_log), "HOME": str(root / "home")}
-            stamp, seen = state_dir / "flatpak-preinstall.stamp", xdg_state / "mercury/flatpak-preinstall-notified"
-            run = lambda: subprocess.run(["bash", str(LIBEXEC / "flatpak-notify")], env=env, capture_output=True, text=True)
-
-            self.assertEqual(run().returncode, 0)
-            self.assertFalse(notify_log.exists())
-            stamp.write_text("hash-one\n")
-            env["NOTIFY_SEND_FAILS"] = "1"
-            self.assertNotEqual(run().returncode, 0)
-            self.assertFalse(seen.exists())
-            env["NOTIFY_SEND_FAILS"] = "0"
-            self.assertEqual(run().returncode, 0)
-            self.assertEqual(seen.read_text(), "hash-one\n")
-            self.assertEqual(run().returncode, 0)
-            self.assertEqual(len(notify_log.read_text().splitlines()), 1)
-            stamp.write_text("hash-two\n")
-            self.assertEqual(run().returncode, 0)
-            self.assertEqual(len(notify_log.read_text().splitlines()), 2)
-
 
 class TestStaticConfigInvariants(unittest.TestCase):
     def test_shell_scripts_and_secure_boot_enroll_flags(self) -> None:
         sb = REPO_ROOT / "files/secure-boot/mercury-secure-boot"
-        for script in (LIBEXEC / "greetd-session", LIBEXEC / "flatpak-notify", sb):
+        for script in (LIBEXEC / "greetd-session", sb):
             subprocess.run(["bash", "-n", str(script)], check=True)
         proc = subprocess.run(["bash", str(sb), "enroll", "--definitely-unknown"], capture_output=True, text=True)
         self.assertNotEqual(proc.returncode, 0)

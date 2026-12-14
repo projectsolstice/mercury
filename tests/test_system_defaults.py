@@ -22,13 +22,14 @@ class SystemDefaultsTests(unittest.TestCase):
         self.assertIn("Before=systemd-user-sessions.service umount.target", text)
         self.assertIn("Conflicts=umount.target", text)
 
-    def test_flatpak_preinstall_adds_flathub_before_preinstall(self):
-        text = (ROOT / "files/system/usr/libexec/mercury/flatpak-preinstall").read_text()
-        add_idx = text.index("flatpak remote-add --system --if-not-exists flathub")
-        preinstall_idx = text.index("flatpak preinstall --system -y --noninteractive")
-        self.assertLess(add_idx, preinstall_idx)
+    def test_flatpak_native_preinstall_defaults(self):
+        share = ROOT / "files/system/usr/share/flatpak"
+        remote = configparser.ConfigParser(interpolation=None)
+        remote.read(share / "remotes.d/flathub.flatpakrepo")
+        self.assertEqual(remote["Flatpak Repo"]["Url"], "https://dl.flathub.org/repo/")
+        self.assertTrue(remote["Flatpak Repo"]["GPGKey"])
         apps = configparser.ConfigParser()
-        apps.read(ROOT / "files/system/usr/share/flatpak/preinstall.d/mercury.preinstall")
+        apps.read(share / "preinstall.d/mercury.preinstall")
         self.assertEqual(apps["Flatpak Preinstall io.github.kolunmi.Bazaar"]["Branch"], "stable")
 
     def test_oo7_daemon_enabled_in_user_default_target(self):
@@ -66,6 +67,9 @@ class SystemDefaultsTests(unittest.TestCase):
     def test_ghostty_and_flatpak_dynamic_theme_defaults(self):
         ghostty = (ROOT / "files/system/usr/share/mercury/ghostty/base.conf").read_text()
         self.assertIn("theme = triton", ghostty.splitlines())
+        fallback = (ROOT / "files/system/usr/share/ghostty/themes/triton").read_text()
+        self.assertIn("background = #", fallback)
+        self.assertEqual(fallback.count("palette = "), 16)
         seed = ROOT / "files/system/usr/share/user-tmpfiles.d/mercury-ghostty.conf"
         self.assertIn("C %h/.config/ghostty/config 0644 - - - /etc/skel/.config/ghostty/config", seed.read_text())
         flatpak = (ROOT / "files/system/usr/share/mercury/flatpak-overrides/global").read_text()
@@ -85,7 +89,7 @@ class SystemDefaultsTests(unittest.TestCase):
         useradd = (ROOT / "files/system/etc/default/useradd").read_text()
         self.assertIn("SHELL=/usr/bin/fish", useradd)
 
-    def test_space_wallpapers_and_triton_default_wiring(self):
+    def test_wallpapers_and_triton_default_wiring(self):
         bg_dir = ROOT / "files/system/usr/share/backgrounds/mercury"
         share = bg_dir.parent.parent
         labels = json.loads((bg_dir / "credits.json").read_text())
@@ -105,7 +109,7 @@ class SystemDefaultsTests(unittest.TestCase):
                     with path.open("rb") as image:
                         self.assertEqual(image.read(2), b"\xff\xd8")
 
-        expected_path = "/usr/share/backgrounds/mercury/cosmic-cliffs.jpg"
+        expected_path = "/usr/share/backgrounds/mercury/wave.png"
         self.assertEqual(
             (ROOT / "files/system/usr/share/mercury/triton/default-wallpaper").read_text().strip(),
             expected_path,
@@ -395,11 +399,13 @@ exit 0
         self.assertIn("ConditionKernelCommandLine=!mercury.live=1", service)
         self.assertNotIn("ConditionACPower=true", service)
 
-        timer = (
-            ROOT / "files/system/usr/lib/systemd/system/mercury-flatpak-preinstall.timer"
-        ).read_text()
-        self.assertIn("OnBootSec=30s", timer)
-        self.assertIn("OnUnitInactiveSec=5min", timer)
+        self.assertIn("ExecStart=/usr/bin/flatpak preinstall --system -y --noninteractive", service)
+        self.assertIn("DefaultDependencies=no", service)
+        self.assertIn("Restart=on-failure", service)
+        self.assertIn("RestartSec=30s", service)
+        units = ROOT / "files/system/usr/lib/systemd/system"
+        name = "mercury-flatpak-preinstall.service"
+        self.assertTrue((units / "multi-user.target.wants" / name).samefile(units / name))
 
         dispatcher = (
             ROOT
@@ -411,15 +417,7 @@ exit 0
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
             fake_bin = root / "bin"
-            state_dir = root / "state"
-            preinstall_dir = root / "preinstall.d"
             fake_bin.mkdir()
-            state_dir.mkdir()
-            preinstall_dir.mkdir()
-
-            preinstall_file = preinstall_dir / "mercury.preinstall"
-            preinstall_file.write_text("[Flatpak Preinstall org.gnome.Calculator]\nBranch=stable\n")
-
             cmdline = root / "cmdline"
             cmdline.write_text("quiet splash\n", encoding="utf-8")
 
@@ -440,8 +438,6 @@ exit 0
             base_env = {
                 "PATH": f"{fake_bin}:/usr/bin:/bin",
                 "MERCURY_CMDLINE": str(cmdline),
-                "MERCURY_STATE_DIR": str(state_dir),
-                "MERCURY_PREINSTALL_DIR": str(preinstall_dir),
                 "SYSTEMCTL_LOG": str(systemctl_log),
             }
 
@@ -464,7 +460,7 @@ exit 0
             )
             self.assertFalse(systemctl_log.exists())
 
-            # 4. Triggers on wlan0 up and FULL connectivity-change when unstamped.
+            # 4. Triggers on wlan0 up and FULL connectivity-change.
             subprocess.run(["bash", str(dispatcher), "wlan0", "up"], env=base_env, check=True)
             subprocess.run(
                 ["bash", str(dispatcher), "", "connectivity-change"],
@@ -478,13 +474,6 @@ exit 0
                     "start --no-block mercury-flatpak-preinstall.service",
                 ],
             )
-
-            # 5. Skips once flatpak-preinstall.stamp matches the preinstall hash.
-            import hashlib
-            digest = hashlib.sha256(preinstall_file.read_bytes()).hexdigest()
-            (state_dir / "flatpak-preinstall.stamp").write_text(f"{digest}\n", encoding="utf-8")
-            subprocess.run(["bash", str(dispatcher), "wlan0", "up"], env=base_env, check=True)
-            self.assertEqual(len(systemctl_log.read_text().splitlines()), 2)
 
     def test_power_and_sleep_hibernation_defaults(self):
         kargs = tomllib.loads(
