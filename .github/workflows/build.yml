@@ -354,7 +354,8 @@ jobs:
         env:
           INSTALL_TEST_TIMEOUT: "600"
         run: |
-          PATH="${RUNNER_TEMP}/firmware/bin:$PATH" ROOTFUL=1 timeout 5m bash scripts/secure_boot_test.sh "$MERCURY_ROOTFS" &
+          export PATH="${RUNNER_TEMP}/firmware/bin:$PATH"
+          ROOTFUL=1 timeout 5m bash scripts/secure_boot_test.sh "$MERCURY_ROOTFS" &
           probe=$!
           status=0
           just install-test || { status=$?; echo "::error::Installation test failed ($status)"; }
