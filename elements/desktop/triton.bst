@@ -4,7 +4,7 @@ sources:
 - kind: git_repo
   url: github:projectsolstice/triton.git
   track: 'r[0-9]*'
-  ref: r518-1-g3ff6759cbeac1171bfbee689baf5fc1f4a57ca9e
+  ref: r519-0-g3ff6759cbeac1171bfbee689baf5fc1f4a57ca9e
 
 # Generated from Cargo.lock by scripts/generate_cargo_sources.py.
 - kind: cargo2
