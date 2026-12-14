@@ -12,6 +12,8 @@ check() {
         failed=$((failed + 1))
         if [[ $name == triton-greeter ]]; then
             "$runner" 'journalctl -b -t triton-greeter -t mercury-oobe --no-pager' || true
+        elif [[ $name == luks-tpm2-token ]]; then
+            "$runner" "cryptsetup luksDump --dump-json-metadata '$(lsblk -nrpo PATH,FSTYPE | awk '$2=="crypto_LUKS"{print $1; exit}')' 2>&1 || true"
         fi
     fi
 }
@@ -48,8 +50,8 @@ verify_guest() {
                 check tpm2-pcr11-enroll "test -b '$luks_dev' && PASSWORD=mercury-test-passphrase systemd-cryptenroll --tpm2-device=auto --tpm2-public-key=/usr/lib/systemd/tpm2-pcr-public-key.pem --tpm2-public-key-pcrs=11 --tpm2-pcrs=7 --tpm2-pcrlock= '$luks_dev' && rm -f /etc/mercury-enroll-tpm2-test && : >/etc/mercury-expect-tpm2-unlock && sync"
             else
                 check tpm2-pcr-signature 'test -s /run/systemd/tpm2-pcr-signature.json'
-                check luks-tpm2-token "cryptsetup luksDump --dump-json-metadata '$luks_dev' | jq -e '[.tokens[] | select(.type == \"systemd-tpm2\" and .tpm2_pubkey != null and (.[\"tpm2-pcrs\"] | index(7)) != null and (.tpm2_pubkey_pcrs | index(11)) != null)] | length == 1'"
-                check tpm2-userspace-unseal-blocked "! cryptsetup open --test-passphrase --token-only '$luks_dev'"
+                check luks-tpm2-token "test -b '$luks_dev' && cryptsetup luksDump --dump-json-metadata '$luks_dev' | jq -e '[.tokens[] | select(.type == \"systemd-tpm2\" and (.tpm2_pubkey // .[\"tpm2-pubkey\"]) != null and ((.[\"tpm2-pcrs\"] // []) | map(tostring) | index(\"7\")) != null and ((.tpm2_pubkey_pcrs // .[\"tpm2-pubkey-pcrs\"] // []) | map(tostring) | index(\"11\")) != null)] | length == 1'"
+                check tpm2-userspace-unseal-blocked "test -b '$luks_dev' && ! cryptsetup open --test-passphrase --token-only '$luks_dev'"
             fi
         fi
     fi
@@ -87,8 +89,10 @@ if [[ ${BASH_SOURCE[0]} == "$0" ]]; then
         sleep 1
     done
     if verify_guest local_command "${1:-}"; then
+        sync
         echo MERCURY_INSTALL_VERIFY_PASS
     else
+        sync
         echo MERCURY_INSTALL_VERIFY_FAIL
         exit 1
     fi
