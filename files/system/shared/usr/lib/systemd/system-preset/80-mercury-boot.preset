@@ -31,6 +31,9 @@ disable cups.service
 # Cellular WWAN modem daemon (not needed on typical desktops/laptops).
 disable ModemManager.service
 
+# Mercury binds TPM2 unlock to signed PCR 11 (--tpm2-pcrlock=), not pcrlock.
+disable systemd-pcrlock-make-policy.service
+
 # Parental-controls daemons pulled in by GNOME stack dependencies.
 disable malcontent-timerd.service
 disable malcontent-timer-extension-agent.service

@@ -183,6 +183,27 @@ class ValidationTests(unittest.TestCase):
               self.assertRaisesRegex(installer.InstallError, "OCI image layout")):
             installer.validate_options(args)
 
+    def test_stage_shim_copies_signed_chain_to_esp(self):
+        with tempfile.TemporaryDirectory() as td:
+            ws = Path(td)
+            deploy, efi = ws / "deploy", ws / "efi"
+            for rel, body in (
+                ("usr/lib/mercury/secure-boot/shimx64.efi", b"SHIM"),
+                ("usr/lib/mercury/secure-boot/mmx64.efi", b"MOKMGR"),
+                ("usr/lib/systemd/boot/efi/systemd-bootx64.efi.signed", b"SDBOOT"),
+            ):
+                p = deploy / rel
+                p.parent.mkdir(parents=True, exist_ok=True)
+                p.write_bytes(body)
+            self.assertTrue(installer.stage_shim(deploy, efi))
+            self.assertEqual((efi / "EFI/BOOT/BOOTX64.EFI").read_bytes(), b"SHIM")
+            self.assertEqual((efi / "EFI/BOOT/mmx64.efi").read_bytes(), b"MOKMGR")
+            self.assertEqual((efi / "EFI/BOOT/grubx64.efi").read_bytes(), b"SDBOOT")
+            self.assertEqual((efi / "EFI/mercury/shimx64.efi").read_bytes(), b"SHIM")
+            self.assertEqual((efi / "EFI/mercury/grubx64.efi").read_bytes(), b"SDBOOT")
+            self.assertEqual((efi / "EFI/org.gnome.os/shimx64.efi").read_bytes(), b"SHIM")
+            self.assertFalse(installer.stage_shim(ws / "unsigned", efi))
+
     def test_mount_parent_outside_tmp(self):
         self.assertEqual(installer.MOUNT_PARENT, Path("/run/mercury-install"))
         self.assertNotIn(installer.MOUNT_PARENT.parts[:2], (("/", "tmp"), ("/", "var")))

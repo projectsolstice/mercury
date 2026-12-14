@@ -336,12 +336,36 @@ def enroll_recovery_key(root, passphrase, recovery_key):
             key_path.unlink(missing_ok=True)
 
 
+def stage_shim(deploy, efi):
+    shim = deploy / "usr/lib/mercury/secure-boot/shimx64.efi"
+    mm = deploy / "usr/lib/mercury/secure-boot/mmx64.efi"
+    sdboot = deploy / "usr/lib/systemd/boot/efi/systemd-bootx64.efi.signed"
+    if not (shim.is_file() and mm.is_file() and sdboot.is_file()):
+        return False
+    copies = (
+        (shim, efi / "EFI/mercury/shimx64.efi"),
+        (mm, efi / "EFI/mercury/mmx64.efi"),
+        (sdboot, efi / "EFI/mercury/grubx64.efi"),
+        (shim, efi / "EFI/BOOT/BOOTX64.EFI"),
+        (mm, efi / "EFI/BOOT/mmx64.efi"),
+        (sdboot, efi / "EFI/BOOT/grubx64.efi"),
+        (shim, efi / "EFI/org.gnome.os/shimx64.efi"),
+    )
+    for src, dst in copies:
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        tmp = dst.with_name(dst.name + ".new")
+        tmp.write_bytes(src.read_bytes())
+        os.replace(tmp, dst)
+    return True
+
+
 def configure(mnt, hostname, no_wifi_handoff, *, encrypted=False):
     profiles = {} if no_wifi_handoff else wifi_profiles()
     handoff = {"installed_from_live": True, "encrypted": bool(encrypted), "wifi_profiles_copied": len(profiles)}
     if hostname is not None:
         handoff["hostname"] = hostname
     with work_directory() as deploy, mounted(deploy, "bootc", "install", "mount", "--sysroot", str(mnt), "--latest", recursive=True):
+        stage_shim(deploy, mnt / "boot/efi")
         if profiles:
             dst = deploy / "etc/NetworkManager/system-connections"
             dst.mkdir(parents=True, exist_ok=True, mode=0o700)

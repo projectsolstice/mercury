@@ -101,39 +101,25 @@ tpm_seal --interactive /dev/vda2 7
             ],
         )
 
-    def test_tpm_mercury_pcrs_matches_only_legacy_and_mercury_signed_tokens(self):
+    def test_tpm_reseal_pcrs_matches_empty_legacy_and_mercury_signed_tokens(self):
         result = self.run_helper(r"""
 pcr_pubkey=pub.pem
 printf 'MERCURY-PUB' >pub.pem
 pub_b64=$(base64 -w0 <pub.pem)
 cryptsetup() {
     case "$3" in
+        /dev/empty)   echo '{"tokens":{}}' ;;
         /dev/legacy)  echo '{"tokens":{"0":{"type":"systemd-tpm2","tpm2-pcrs":[7],"tpm2-pin":false,"tpm2_pubkey":null,"tpm2_pcrlock":false}}}' ;;
         /dev/mercury) printf '{"tokens":{"0":{"type":"systemd-tpm2","tpm2-pcrs":[7],"tpm2-pin":false,"tpm2_pubkey":"%s","tpm2_pubkey_pcrs":[11],"tpm2_pcrlock":false}}}\n' "$pub_b64" ;;
         /dev/custom)  echo '{"tokens":{"0":{"type":"systemd-tpm2","tpm2-pcrs":[7],"tpm2-pin":false,"tpm2_pubkey":"Rk9SRUlHTg==","tpm2_pubkey_pcrs":[11],"tpm2_pcrlock":false}}}' ;;
         /dev/pin)     printf '{"tokens":{"0":{"type":"systemd-tpm2","tpm2-pcrs":[7],"tpm2-pin":true,"tpm2_pubkey":"%s","tpm2_pcrlock":false}}}\n' "$pub_b64" ;;
     esac
 }
-echo "legacy=$(tpm_mercury_pcrs /dev/legacy)"
-echo "mercury=$(tpm_mercury_pcrs /dev/mercury)"
-echo "custom=$(tpm_mercury_pcrs /dev/custom)"
-echo "pin=$(tpm_mercury_pcrs /dev/pin)"
+echo "empty=$(tpm_reseal_pcrs /dev/empty)"
+echo "legacy=$(tpm_reseal_pcrs /dev/legacy)"
+echo "mercury=$(tpm_reseal_pcrs /dev/mercury)"
+echo "custom=$(tpm_reseal_pcrs /dev/custom)"
+echo "pin=$(tpm_reseal_pcrs /dev/pin)"
 """)
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(result.stdout, "legacy=7\nmercury=7\ncustom=\npin=\n")
-
-    def test_tpm_suspend_uses_password_env_when_set(self):
-        result = self.run_helper(r"""
-pcr_pubkey=pub.pem
-printf 'MERCURY-PUB' >pub.pem
-tpm_state="$PWD/state"
-luks_volumes() { echo /dev/vda2; }
-tpm_mercury_pcrs() { echo 7; }
-cryptsetup() { echo 11111111-2222-3333-4444-555555555555; }
-systemd-cryptenroll() { printf '%s\n' "$*" >>enroll.log; }
-PASSWORD=secret tpm_suspend
-cat enroll.log
-""")
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("--tpm2-device=auto --tpm2-pcrs= --tpm2-pcrlock= /dev/vda2", result.stdout)
-        self.assertNotIn("--unlock-tpm2-device=auto", result.stdout)
+        self.assertEqual(result.stdout, "empty=7\nlegacy=7\nmercury=7\ncustom=\npin=\n")

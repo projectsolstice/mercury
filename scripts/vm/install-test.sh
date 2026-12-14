@@ -1,73 +1,90 @@
 #!/usr/bin/env bash
-# The real install path: exercises mercury-install (GPT + ESP + btrfs +
-# bootc install to-filesystem) for both unencrypted and LUKS2 installs,
-# and boots BOTH disks under UEFI (with Secure Boot + enrolled MOK when the
-# image is signed) to verify composefs, GPT-DPS LUKS2 unlock, lockdown,
-# graphical.target, and first-boot OOBE activation. Needs qemu-system-x86_64,
-# OVMF and KVM. INSTALL_TEST_TIMEOUT is in seconds.
+# Install a Mercury image onto unencrypted and LUKS2 virtual disks, verify
+# composefs objects on the host, and boot both under QEMU (with Secure Boot
+# + swtpm PCR 11+7 auto-unlock when the image is signed).
 set -euo pipefail
-disk="${base_dir}/install-test.raw"
-luks_disk="${base_dir}/install-test-luks.raw"
-log="${base_dir}/install-test-serial.log"
-luks_log="${base_dir}/install-test-luks-serial.log"
-luks_tpm_log="${base_dir}/install-test-luks-tpm-serial.log"
-vars="${base_dir}/install-test-vars.fd"
-luks_vars="${base_dir}/install-test-luks-vars.fd"
-mok_der="${base_dir}/install-test-mok.der"
-tpm_dir="${base_dir}/.install-test-swtpm"
-rm -f "$disk" "$luks_disk" "$log" "$luks_log" "$luks_tpm_log" "$vars" "$luks_vars" "$mok_der"
-rm -rf "$tpm_dir"
 source scripts/vm/firmware.sh
-fallocate -l 30G "$disk"
 
+disk=${disk:?set disk}
+image=${image:?set image}
+SUDO_CMD=${SUDO_CMD:-}
+vars="${disk}.vars.fd"
+luks_disk="${disk%.raw}-luks.raw"
+luks_vars="${luks_disk}.vars.fd"
+log="${disk%.raw}-serial.log"
+luks_log="${disk%.raw}-luks-serial.log"
+luks_tpm_log="${disk%.raw}-luks-tpm-serial.log"
 lo=""
 lo_luks=""
-qpid=""
+tpm_dir=""
 tpm_pid=""
-cleanup_install_test() {
-    [ -n "$qpid" ] && $SUDO_CMD kill "$qpid" 2>/dev/null || true
-    [ -n "$tpm_pid" ] && $SUDO_CMD kill "$tpm_pid" 2>/dev/null || true
+
+stop_swtpm() {
+    if [[ -n $tpm_pid ]]; then
+        $SUDO_CMD kill "$tpm_pid" 2>/dev/null || true
+        wait "$tpm_pid" 2>/dev/null || true
+        tpm_pid=""
+    fi
+}
+
+cleanup() {
+    stop_swtpm
+    [ -n "$tpm_dir" ] && $SUDO_CMD rm -rf "$tpm_dir" 2>/dev/null || true
     [ -n "$lo" ] && $SUDO_CMD losetup -d "$lo" 2>/dev/null || true
     [ -n "$lo_luks" ] && $SUDO_CMD losetup -d "$lo_luks" 2>/dev/null || true
-    rm -f "$luks_disk" "$luks_vars" "$mok_der"
-    $SUDO_CMD rm -rf "$tpm_dir"
+    rm -f "$vars" "$luks_vars" "$luks_disk" "${mok_der:-}"
 }
-trap cleanup_install_test EXIT
+trap cleanup EXIT
 
-target=("$image")
-storage=(-v /var/lib/containers:/var/lib/containers)
-source_ref="containers-storage:localhost/$image"
-if [[ -n ${MERCURY_ROOTFS:-} ]]; then
-    target=(--rootfs "$MERCURY_ROOTFS:O")
-    storage=(-v "${MERCURY_OCI:?}:/run/mercury-oci:ro")
-    source_ref=oci:/run/mercury-oci:latest
+rm -f "$disk" "$vars" "$luks_disk" "$luks_vars" "$log" "$luks_log" "$luks_tpm_log"
+fallocate -l 30G "$disk"
+
+oci_dir="${MERCURY_OCI:-}"
+rootfs_dir="${MERCURY_ROOTFS:-}"
+if [ -n "$oci_dir" ]; then
+    oci_dir="$(realpath "$oci_dir")"
+    rootfs_dir="$(realpath "$rootfs_dir")"
+    storage=(-v "${oci_dir}:/run/source-oci:ro")
+    target=(--rootfs "${rootfs_dir}:O")
+    source_ref="oci:/run/source-oci:latest"
+else
+    storage=(-v /var/lib/containers:/var/lib/containers:ro)
+    target=("localhost/${image}")
+    source_ref="containers-storage:localhost/${image}"
 fi
 
-# When testing a signed image and Secure Boot OVMF + virt-fw-vars are present,
-# boot the installed disks under real Secure Boot with the image's MOK enrolled.
 sb_active=0
-sb_code=${OVMF_CODE:-/usr/share/OVMF/OVMF_CODE_4M.secboot.fd}
-sb_template=${OVMF_VARS:-/usr/share/OVMF/OVMF_VARS_4M.fd}
-mok_guid=605dab50-e046-4300-abb6-3dd810dd8b23
-if command -v virt-fw-vars >/dev/null 2>&1 && [[ -r $sb_code && -r $sb_template ]]; then
-    if $SUDO_CMD podman run --rm --entrypoint /bin/sh "${target[@]}" -ec \
-        'test -s /usr/lib/bootc/kargs.d/20-lockdown.toml && cat /usr/lib/mercury/secure-boot/mercury-secure-boot.der' \
-        >"$mok_der" 2>/dev/null && [[ -s $mok_der ]]; then
-        sb_active=1
-        OVMF_CODE=$sb_code
-        virt-fw-vars -i "$sb_template" -o "$vars" --enroll-microsoft --sb --add-mok "$mok_guid" "$mok_der"
+tpm_active=0
+sb_code=$(secboot_ovmf_code)
+sb_template=$(secboot_ovmf_vars)
+mok_der=""
+if [[ -n $rootfs_dir ]] && $SUDO_CMD test -s "$rootfs_dir/usr/lib/mercury/secure-boot/mercury-secure-boot.der"; then
+    mok_der=$(mktemp)
+    $SUDO_CMD cat "$rootfs_dir/usr/lib/mercury/secure-boot/mercury-secure-boot.der" >"$mok_der"
+fi
+
+if [[ -n $mok_der ]]; then
+    if [[ -r $sb_code && -r $sb_template ]] && command -v virt-fw-vars >/dev/null 2>&1; then
+        prepare_secboot_vars "$vars" --add-mok "$MOK_GUID" "$mok_der"
         cp "$vars" "$luks_vars"
+        OVMF_CODE="$sb_code"
+        sb_active=1
+        if command -v swtpm >/dev/null 2>&1 && $SUDO_CMD test -s "$rootfs_dir/usr/lib/systemd/tpm2-pcr-public-key.pem"; then
+            tpm_active=1
+            tpm_dir=$(mktemp -d)
+        fi
+    elif [[ ${REQUIRE_SECURE_BOOT:-0} == 1 ]]; then
+        echo "FAIL: REQUIRE_SECURE_BOOT=1 but OVMF/virt-fw-vars unavailable" >&2
+        exit 1
     fi
 fi
 if (( ! sb_active )); then
+    if [[ ${REQUIRE_SECURE_BOOT:-0} == 1 ]]; then
+        echo "FAIL: REQUIRE_SECURE_BOOT=1 but Secure Boot could not be enabled" >&2
+        exit 1
+    fi
     OVMF_CODE=$(prepare_firmware "$vars")
     cp "$vars" "$luks_vars"
-fi
-
-tpm_active=0
-if (( sb_active )) && command -v swtpm >/dev/null 2>&1; then
-    tpm_active=1
-    mkdir -p "$tpm_dir"
 fi
 
 start_swtpm() {
@@ -82,14 +99,6 @@ start_swtpm() {
     done
     echo "FAIL: swtpm socket did not appear at $sock" >&2
     exit 1
-}
-
-stop_swtpm() {
-    if [[ -n $tpm_pid ]]; then
-        $SUDO_CMD kill "$tpm_pid" 2>/dev/null || true
-        wait "$tpm_pid" 2>/dev/null || true
-        tpm_pid=""
-    fi
 }
 
 install_disk() {
@@ -110,7 +119,7 @@ stage_verify_unit() {
     local luks_pass=${3:-}
     printf '%s' "$luks_pass" | $SUDO_CMD podman run -i --rm --privileged --pid=host --ipc=host \
         -v /dev:/dev \
-        -v "${PWD}/scripts/vm/verify.sh:/run/mercury-install-verify.sh:ro" \
+        -v "${PWD}/scripts/vm/verify.py:/run/mercury-install-verify.py:ro" \
         -v "${PWD}/scripts/vm/verify.service:/run/mercury-install-verify.service:ro" \
         -e "EXPECT_SB=${sb_active}" \
         -e "EXPECT_LUKS=${encrypted}" \
@@ -142,18 +151,12 @@ stage_verify_unit() {
             mount -t vfat "${DEV}p1" "$sysroot/boot/efi"
             bootc install mount --sysroot "$sysroot" --latest "$deploy"
             mkdir -p "$deploy/etc/systemd/system/graphical.target.wants"
-            install -m 0755 /run/mercury-install-verify.sh "$deploy/etc/mercury-install-verify.sh"
+            install -m 0755 /run/mercury-install-verify.py "$deploy/etc/mercury-install-verify.py"
             install -m 0644 /run/mercury-install-verify.service "$deploy/etc/systemd/system/mercury-install-verify.service"
             ln -sf ../mercury-install-verify.service "$deploy/etc/systemd/system/graphical.target.wants/mercury-install-verify.service"
-            if [[ $EXPECT_SB == 1 ]]; then
-                : >"$deploy/etc/mercury-expect-secure-boot"
-                install -D -m 0644 /usr/lib/mercury/secure-boot/shimx64.efi "$sysroot/boot/efi/EFI/BOOT/BOOTX64.EFI"
-                install -D -m 0644 /usr/lib/mercury/secure-boot/mmx64.efi "$sysroot/boot/efi/EFI/BOOT/mmx64.efi"
-                install -D -m 0644 /usr/lib/systemd/boot/efi/systemd-bootx64.efi.signed "$sysroot/boot/efi/EFI/BOOT/grubx64.efi"
-            fi
+            [[ $EXPECT_SB == 1 ]] && : >"$deploy/etc/mercury-expect-secure-boot"
             [[ $EXPECT_LUKS == 1 ]] && : >"$deploy/etc/mercury-expect-luks"
             [[ $EXPECT_TPM_ENROLL == 1 ]] && : >"$deploy/etc/mercury-enroll-tpm2-test"
-            # Keep agetty from hanging up or resetting the verifier tty at login.
             ln -sfn /dev/null "$deploy/etc/systemd/system/serial-getty@ttyS0.service"
             sync
         '
@@ -162,34 +165,34 @@ stage_verify_unit() {
 boot_and_verify() {
     local label=$1 img=$2 nvram=$3 serial_log=$4
     shift 4
-    local qemu_args=(-enable-kvm -cpu host -m 4096 -smp 2)
+    local qemu_args=(-enable-kvm -cpu host -m 4096 -smp 2 -no-reboot)
     if (( sb_active )); then
         qemu_args+=(-machine q35,smm=on -global driver=cfi.pflash01,property=secure,value=on)
     else
         qemu_args+=(-machine q35)
     fi
     echo "==> Booting $label disk (Secure Boot=${sb_active}, serial log: $serial_log)..."
-    $SUDO_CMD qemu-system-x86_64 "${qemu_args[@]}" \
+    local rc=0
+    $SUDO_CMD timeout "${INSTALL_TEST_TIMEOUT:-600}" qemu-system-x86_64 "${qemu_args[@]}" \
         -drive if=pflash,format=raw,readonly=on,file="$OVMF_CODE" \
         -drive if=pflash,format=raw,file="$nvram" \
         -drive file="$img",format=raw,if=virtio \
         "$@" \
-        -display none -serial file:"$serial_log" -monitor none &
-    qpid=$!
+        -display none -serial file:"$serial_log" -monitor none || rc=$?
 
-    local deadline=$(( $(date +%s) + ${INSTALL_TEST_TIMEOUT:-600} ))
-    # Match the same raw markers here and below. With pipefail, grep -q can
-    # otherwise make a successful match look like a failure when sed gets SIGPIPE.
-    while ! grep -Eaq 'MERCURY_INSTALL_VERIFY_(PASS|FAIL)' "$serial_log" 2>/dev/null; do
-        if ! $SUDO_CMD kill -0 "$qpid" 2>/dev/null; then echo "FAIL: VM ($label) exited before verification completed" >&2; tail -80 "$serial_log" >&2; exit 1; fi
-        if [ "$(date +%s)" -ge "$deadline" ]; then echo "FAIL: verification ($label) did not finish in time" >&2; tail -80 "$serial_log" >&2; exit 1; fi
-        sleep 5
-    done
-    $SUDO_CMD kill "$qpid" 2>/dev/null || true
-    wait "$qpid" 2>/dev/null || true
-    qpid=""
-    sed 's/\x1b\[[0-9;?]*[ -\/]*[@-~]//g' "$serial_log" | awk '/MERCURY_INSTALL_VERIFY_START/,/MERCURY_INSTALL_VERIFY_(PASS|FAIL)/'
-    if grep -aq "MERCURY_INSTALL_VERIFY_FAIL" "$serial_log"; then
+    if [[ $rc -eq 124 ]]; then
+        echo "FAIL: verification ($label) timed out" >&2
+        tail -80 "$serial_log" >&2 || true
+        exit 1
+    fi
+    if ! grep -Eaq 'MERCURY_INSTALL_VERIFY_(PASS|FAIL)' "$serial_log" 2>/dev/null; then
+        echo "FAIL: VM ($label) exited ($rc) before verification completed" >&2
+        tail -80 "$serial_log" >&2 || true
+        exit 1
+    fi
+    sed 's/\x1b\[[0-9;?]*[ -\/]*[@-~]//g' "$serial_log" \
+        | awk '/MERCURY_INSTALL_VERIFY_START/,/MERCURY_INSTALL_VERIFY_(PASS|FAIL)/'
+    if ! grep -aq "MERCURY_INSTALL_VERIFY_PASS" "$serial_log"; then
         echo "FAIL: runtime verification checks failed on $label installed image" >&2
         exit 1
     fi
@@ -224,9 +227,8 @@ echo "==> Staging runtime verification unit on LUKS2 disk..."
 stage_verify_unit "$lo_luks" 1 'mercury-test-passphrase'
 $SUDO_CMD losetup -d "$lo_luks"; lo_luks=""
 
-# Read every composefs object on the host before booting: fs-verity
-# turns a corrupted block into EIO, which separates install-time damage
-# from damage the installed system does at runtime.
+# Read every composefs object on the host before booting: fs-verity turns a
+# corrupted block into EIO, separating install-time damage from runtime damage.
 echo "==> Verifying composefs objects on the installed disk..."
 lo=$($SUDO_CMD losetup -f --show -P -r "$disk")
 mnt=$(mktemp -d)
