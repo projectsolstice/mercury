@@ -52,18 +52,21 @@ class ExportTests(unittest.TestCase):
                             echo uki >mounted/boot/EFI/Linux/6.19.0.efi
                             echo "$PWD/mounted" ;;
                         'run --rm')
+                            if [[ " $* " == *" bootc container ukify "* ]]; then
+                                local prev="" arg
+                                for arg in "$@"; do
+                                    if [[ $prev == -v && $arg == *:/work:rw ]]; then
+                                        mkdir -p "${arg%:/work:rw}/bundle/rootfs/boot/EFI/Linux"
+                                        echo uki >"${arg%:/work:rw}/bundle/rootfs/boot/EFI/Linux/6.19.0.efi"
+                                    fi
+                                    prev=$arg
+                                done
+                                return 0
+                            fi
                             if [[ " $* " == *" compute-composefs-digest "* ]]; then
                                 echo deadbeef
                                 return 0
-                            fi
-                            local prev="" arg
-                            for arg in "$@"; do
-                                if [[ $prev == -v && $arg == *:/work:rw ]]; then
-                                    mkdir -p "${arg%:/work:rw}/bundle/rootfs/boot/EFI/Linux"
-                                    echo uki >"${arg%:/work:rw}/bundle/rootfs/boot/EFI/Linux/6.19.0.efi"
-                                fi
-                                prev=$arg
-                            done ;;
+                            fi ;;
                     esac
                 }
                 script=$1
@@ -97,8 +100,8 @@ class ExportTests(unittest.TestCase):
                 self.assertLess(calls.index(" label "), calls.index("bootc container ukify"))
                 self.assertLess(calls.index("bootc container ukify"), calls.index(" label --uki-only "))
                 self.assertLess(calls.index(" label --uki-only "), calls.index("chunkah:test"))
-                self.assertLess(calls.index(" verify "), calls.index("compute-composefs-digest"))
-                self.assertLess(calls.index("compute-composefs-digest"), calls.index("tag final"))
+                self.assertLess(calls.index(" verify "), calls.rindex("compute-composefs-digest"))
+                self.assertLess(calls.rindex("compute-composefs-digest"), calls.index("tag final"))
             return calls
 
     def test_ci_packs_once_unsigned(self):

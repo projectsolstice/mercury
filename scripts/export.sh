@@ -28,6 +28,16 @@ verify_uki_digest() {
         echo "FAIL: UKI composefs digest does not match unpacked OCI image" >&2
         echo "  expected: $expected" >&2
         echo "  cmdline:  $cmdline" >&2
+        local pre_dump="$(dirname "$unpacked")/pre-chunkah.dump"
+        if $SUDO_CMD test -s "$pre_dump"; then
+            local post_dump="$(dirname "$unpacked")/post-unpack.dump"
+            $SUDO_CMD podman run --rm --privileged --security-opt label=type:unconfined_t \
+                -v "$(dirname "$unpacked"):/dump:rw" \
+                -v "$unpacked:/target:ro" --rootfs "$unpacked:O" \
+                bootc container compute-composefs-digest --write-dumpfile-to /dump/post-unpack.dump /target >/dev/null || true
+            echo "--- diff pre-chunkah.dump vs post-unpack.dump (first 60 lines) ---" >&2
+            $SUDO_CMD diff -u "$pre_dump" "$post_dump" | head -n 60 >&2 || true
+        fi
         exit 1
     fi
     if [[ ${secure_boot_signing:-false} == true ]]; then
@@ -104,12 +114,15 @@ build_uki() {
         -v "${work}:/work:rw" \
         "${secret_mounts[@]}" \
         -e "SIGN_UKI=${signing}" \
+        -e "IMAGE_EPOCH=${SOURCE_DATE_EPOCH:-1320937200}" \
         --rootfs "${rootfs}:O" \
         bash -euo pipefail -c '
             bootc container split-kernel-and-rootfs --rootfs /work/bundle/rootfs --output /work/kernel
             kvers=(/work/kernel/*)
             [[ ${#kvers[@]} -eq 1 && -d ${kvers[0]} ]] || { echo "FATAL: expected one kernel dir in /work/kernel" >&2; exit 1; }
             kver=$(basename "${kvers[0]}")
+            touch -d "@${IMAGE_EPOCH}" "/work/bundle/rootfs/usr/lib/modules/${kver}"
+            bootc container compute-composefs-digest --write-dumpfile-to /work/pre-chunkah.dump /work/bundle/rootfs >/dev/null
             ukify_args=(--output "/work/uki-out/${kver}.efi")
             if [[ $SIGN_UKI == true ]]; then
                 epoch=$(date -u -d "$(openssl x509 -in /run/secrets/secure-boot.crt -noout -startdate | cut -d= -f2)" +%s)
