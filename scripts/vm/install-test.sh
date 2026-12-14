@@ -42,8 +42,8 @@ fallocate -l 30G "$disk"
 oci_dir="${MERCURY_OCI:-}"
 rootfs_dir="${MERCURY_ROOTFS:-}"
 if [ -n "$oci_dir" ]; then
-    oci_dir="$(realpath "$oci_dir")"
-    rootfs_dir="$(realpath "$rootfs_dir")"
+    oci_dir="$($SUDO_CMD realpath "$oci_dir")"
+    rootfs_dir="$($SUDO_CMD realpath "$rootfs_dir")"
     storage=(-v "${oci_dir}:/run/source-oci:ro")
     target=(--rootfs "${rootfs_dir}:O")
     source_ref="oci:/run/source-oci:latest"
