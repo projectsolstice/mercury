@@ -11,15 +11,13 @@ import subprocess
 import sys
 from pathlib import Path
 
+from mercury_accounts import DEFAULT_HOMED_DIR, DEFAULT_PASSWD, has_human_user
+
 DEFAULT_CMDLINE = Path("/proc/cmdline")
 DEFAULT_STATE_DIR = Path("/var/lib/mercury")
 DEFAULT_RUN_DIR = Path("/run/mercury")
-DEFAULT_HOMED_DIR = Path("/var/lib/systemd/home")
-DEFAULT_PASSWD = Path("/etc/passwd")
-DEFAULT_GREETD_CONFIG = Path("/etc/greetd/config.toml")
 DEFAULT_LIVE_HOME = Path("/home/live")
 LIVE_USER = "live"
-LIVE_INITIAL_SESSION = '\n[initial_session]\ncommand = "/usr/bin/niri-session"\nuser = "live"\n'
 
 
 def read_cmdline_tokens(cmdline_path: Path) -> set[str]:
@@ -27,22 +25,6 @@ def read_cmdline_tokens(cmdline_path: Path) -> set[str]:
         return set(cmdline_path.read_text(encoding="utf-8").split())
     except OSError:
         return set()
-
-
-def has_human_user(homed_dir: Path = DEFAULT_HOMED_DIR, passwd_path: Path = DEFAULT_PASSWD) -> bool:
-    if homed_dir.is_dir() and any(e.name.endswith(".identity") and e.is_file() for e in homed_dir.iterdir()):
-        return True
-    try:
-        lines = passwd_path.read_text(encoding="utf-8").splitlines()
-    except OSError:
-        return False
-    for line in lines:
-        parts = line.split(":")
-        if len(parts) >= 7 and parts[2].isdigit():
-            uid, shell = int(parts[2]), parts[6].strip()
-            if 1000 <= uid < 60000 and not shell.endswith(("/nologin", "/false")):
-                return True
-    return False
 
 
 def _atomic_touch(path: Path, mode: int = 0o644) -> None:
@@ -61,7 +43,6 @@ def _atomic_touch(path: Path, mode: int = 0o644) -> None:
 def setup_live_session(
     *,
     passwd_path: Path = DEFAULT_PASSWD,
-    greetd_config: Path = DEFAULT_GREETD_CONFIG,
     live_home: Path = DEFAULT_LIVE_HOME,
     create_user: bool = True,
 ) -> None:
@@ -86,11 +67,6 @@ def setup_live_session(
                     os.chown(p, uid, gid)
                 except OSError:
                     pass
-    existing = greetd_config.read_text(encoding="utf-8") if greetd_config.exists() else ""
-    if "[initial_session]" not in existing:
-        greetd_config.parent.mkdir(parents=True, exist_ok=True)
-        updated = existing.rstrip() + "\n" + LIVE_INITIAL_SESSION if existing.strip() else LIVE_INITIAL_SESSION.lstrip()
-        greetd_config.write_text(updated, encoding="utf-8")
 
 
 def determine_mode(
@@ -99,7 +75,6 @@ def determine_mode(
     run_dir: Path = DEFAULT_RUN_DIR,
     homed_dir: Path = DEFAULT_HOMED_DIR,
     passwd_path: Path = DEFAULT_PASSWD,
-    greetd_config: Path | None = None,
     live_home: Path | None = None,
     create_live_user: bool = True,
 ) -> str:
@@ -112,11 +87,10 @@ def determine_mode(
 
     if "mercury.live=1" in tokens:
         _atomic_touch(live_marker, 0o755)
-        if greetd_config is not None or live_home is not None:
+        if live_home is not None:
             setup_live_session(
                 passwd_path=passwd_path,
-                greetd_config=greetd_config or DEFAULT_GREETD_CONFIG,
-                live_home=live_home or DEFAULT_LIVE_HOME,
+                live_home=live_home,
                 create_user=create_live_user,
             )
         return "live"
@@ -136,13 +110,12 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--run-dir", type=Path, default=DEFAULT_RUN_DIR)
     parser.add_argument("--homed-dir", type=Path, default=DEFAULT_HOMED_DIR)
     parser.add_argument("--passwd", type=Path, default=DEFAULT_PASSWD)
-    parser.add_argument("--greetd-config", type=Path, default=DEFAULT_GREETD_CONFIG)
     parser.add_argument("--live-home", type=Path, default=DEFAULT_LIVE_HOME)
     args = parser.parse_args(argv)
     mode = determine_mode(
         cmdline_path=args.cmdline, state_dir=args.state_dir, run_dir=args.run_dir,
         homed_dir=args.homed_dir, passwd_path=args.passwd,
-        greetd_config=args.greetd_config, live_home=args.live_home,
+        live_home=args.live_home,
     )
     print(f"mercury-oobe-state: mode={mode}")
     return 0

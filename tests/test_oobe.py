@@ -6,6 +6,8 @@ import importlib.machinery
 import importlib.util
 import json
 import subprocess
+import sys
+from unittest.mock import patch
 import tempfile
 import unittest
 import xml.etree.ElementTree as ET
@@ -22,7 +24,8 @@ def _load_script(name: str):
     spec = importlib.util.spec_from_loader(loader.name, loader)
     assert spec is not None
     mod = importlib.util.module_from_spec(spec)
-    loader.exec_module(mod)
+    with patch.object(sys, "path", [str(LIBEXEC), *sys.path]):
+        loader.exec_module(mod)
     return mod
 
 
@@ -62,25 +65,17 @@ class TestOobeState(unittest.TestCase):
         self.assertFalse((self.run_dir / "live-mode").exists())
         self.assertFalse((self.state_dir / "oobe-complete").exists())
 
-    def test_live_cmdline_sets_live_mode_and_autologin(self) -> None:
+    def test_live_cmdline_sets_live_mode_and_disables_lock(self) -> None:
         self.run_dir.mkdir(parents=True)
         (self.run_dir / "oobe-active").write_text("", encoding="utf-8")
         self.cmdline.write_text("mercury.live=1 quiet\n", encoding="utf-8")
-        greetd_conf = self.root / "etc/greetd/config.toml"
-        greetd_conf.parent.mkdir(parents=True)
-        greetd_conf.write_text('[terminal]\nvt = 1\n\n[default_session]\nuser = "greeter"\n', encoding="utf-8")
         live_home = self.root / "home/live"
 
-        self.assertEqual(self._mode(greetd_config=greetd_conf, live_home=live_home, create_live_user=False), "live")
+        self.assertEqual(self._mode(live_home=live_home, create_live_user=False), "live")
         live_marker = self.run_dir / "live-mode"
         self.assertEqual(live_marker.stat().st_mode & 0o777, 0o755)
         self.assertFalse((self.run_dir / "oobe-active").exists())
 
-        conf_text = greetd_conf.read_text(encoding="utf-8")
-        self.assertIn("[initial_session]", conf_text)
-        self.assertIn('user = "live"', conf_text)
-        oobe_state.setup_live_session(passwd_path=self.passwd, greetd_config=greetd_conf, live_home=live_home, create_user=False)
-        self.assertEqual(greetd_conf.read_text(encoding="utf-8").count("[initial_session]"), 1)
         self.assertEqual(json.loads((live_home / ".config/triton/config.json").read_text()), {"lock": {"auto_lock": False}})
 
     def test_oobe_disabled_or_existing_user_skips_oobe(self) -> None:

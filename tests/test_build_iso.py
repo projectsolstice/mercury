@@ -61,7 +61,8 @@ class LiveOverlayTests(unittest.TestCase):
             b"#!/bin/bash\n", b"label='TEST-LIVE_01'", b"/dev/disk/by-label/",
             b'blkid -L "$label"', b"SECONDS + 30", b"sleep 0.2", b"modprobe squashfs",
             b"modprobe overlay", b"LiveOS/rootfs.squashfs", b"tmpfs -o mode=0755,size=50%",
-            b"mount -t overlay overlay", b"/sysroot",
+            b"mount -t overlay overlay", b"/sysroot/etc/greetd/config.toml",
+            b"[initial_session]", b'user = "live"', b'command = "/usr/bin/niri-session"',
         ):
             self.assertIn(snippet, script)
         service_path = "usr/lib/systemd/system/mercury-live-mount.service"
