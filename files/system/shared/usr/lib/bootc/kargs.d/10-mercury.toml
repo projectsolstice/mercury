@@ -1,5 +1,8 @@
 # Applied by bootc container ukify at build time and baked into the UKI.
+# `rw` is required so systemd-gpt-auto-generator mounts the physical btrfs
+# rootfs read-write (composefs `/` stays read-only/fs-verity-authenticated
+# while `/var` and `/etc` overlayfs upperdir are writable).
 # Keep `quiet` before `loglevel=3` so `loglevel=3` overrides quiet's default 4.
 # `nmi_watchdog=0` disables periodic per-core NMI interrupts from early boot.
 # `rd.luks.options=discard` enables TRIM on LUKS2 volumes discovered via GPT DPS.
-kargs = ["quiet", "splash", "loglevel=3", "rd.udev.log_level=3", "nmi_watchdog=0", "systemd.firstboot=no", "rd.luks.options=discard"]
+kargs = ["rw", "quiet", "splash", "loglevel=3", "rd.udev.log_level=3", "nmi_watchdog=0", "systemd.firstboot=no", "rd.luks.options=discard"]

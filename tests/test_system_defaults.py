@@ -322,6 +322,7 @@ exit 0
         self.assertEqual(
             kargs,
             [
+                "rw",
                 "quiet",
                 "splash",
                 "loglevel=3",
