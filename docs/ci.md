@@ -7,7 +7,7 @@ Workflow YAML under `.github/workflows/` is the source of truth.
 | Workflow | Trigger | Purpose |
 |---|---|---|
 | `validate.yml` | PRs, `main`, merge queue | `just validate`, `just test-cache-proxy`, submodule check, `zizmor` |
-| `build.yml` | `main` pushes, `build`-labeled same-repo PRs, manual/continuation | Parallel `slice` builds → `image` (assemble, check out, pack, lint, boot-test; on `main`: read-only Secure Boot sign, Secure Boot probe, `install-test`, push `:sha`, cosign sign+verify, tag `:latest` + `:YYYY.MM.DD`, SBOM attest) |
+| `build.yml` | `main` pushes, `build`-labeled same-repo PRs, manual/continuation | Parallel `slice` builds → `image` (assemble, sign with production keys on `main` or ephemeral test keys on PRs, pack, verify UKI, lint, negative Secure Boot probe + full `install-test` with Secure Boot & `swtpm` TPM2 PCR 11+7 auto-unlock; on `main`: push `:sha`, cosign sign+verify, tag `:latest` + `:YYYY.MM.DD`, SBOM attest) |
 | `update-sources.yml` | Daily schedule, dispatch | Runs `scripts/update_sources.py` + `scripts/update_pr.py` per group (`updates.toml`) |
 | `update-automerge.yml` | `Build Mercury` completion | Auto-rebases `automerge`-labeled update PRs after Validate, `zizmor`, bot authorship, and `image` pass |
 | `build-health.yml` | Daily schedule, manual | Opens/closes an issue when `main` stops publishing |
@@ -24,14 +24,11 @@ Workflow YAML under `.github/workflows/` is the source of truth.
 
 ## Final image job
 
-The `image` job uses a read-only cache. On `main`, BuildStream stages the local Secure Boot key, builds the signed boot layer and `oci/mercury.bst`, and checks out a private (non-hardlinked) copy of the rootfs before removing the key. Cache cleanup and VM tooling setup run in the background while Chunkah packs the image, and both finish before VM tests start.
+The `image` job uses a read-only cache for the signed build. On `main`, BuildStream stages the production Secure Boot and PCR 11 signing keys (`MERCURY_SECURE_BOOT_KEY` / `MERCURY_PCR_SIGNING_KEY`); on `build`-labeled PRs, CI generates throw-away ephemeral test keys (`just secure-boot-keygen test` + `just pcr-keygen`) so PRs exercise the exact same signed UKI, Secure Boot, LUKS2, and TPM2 pipeline without accessing production secrets. Cache cleanup and VM tooling setup run in the background while Chunkah packs the image, and both finish before VM tests start.
 
-CI keeps the resulting OCI layout, verifies its config labels, unpacks it with `umoci raw unpack`, checks the restored filesystem metadata, and runs `just lint` via Podman's `--rootfs` mode.
+CI keeps the resulting OCI layout, verifies its config labels, unpacks it with `umoci raw unpack`, checks the restored filesystem metadata, runs `just verify-uki` and `just lint` via Podman's `--rootfs` mode, and runs the negative Secure Boot probe (`untrusted` + `modified`) concurrently with `just install-test` (unencrypted + LUKS2 + `swtpm` PCR 11+7 auto-unlock). On `main`, CI then publishes with `skopeo copy` (zstd-compressed) once both pass. (Local `just boot-test` still uses `bcvk`.)
 
-- **PR builds**: boot the unpacked rootfs directly in QEMU over `virtiofs` and stream guest checks over serial. (Local `just boot-test` still uses `bcvk`.)
-- **Main builds**: run the Secure Boot probe and `install-test` concurrently against the same OCI layout using separate disks and firmware, then publish with `skopeo copy` (zstd-compressed) once both pass.
-
-Renovate tracks `virt-firmware` in `build.yml` and `chunkah` in `Justfile`. PR builds verify `virt-fw-vars` enrollment against a disposable OVMF varstore and the public module certificate; signed builds also boot the full EFI chain.
+Renovate tracks `virt-firmware` in `build.yml` and `chunkah` in `Justfile`.
 
 ## Secrets & Variables
 

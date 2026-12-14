@@ -1,31 +1,26 @@
 #!/usr/bin/env bash
-# Boot the published EFI chain (shim -> systemd-boot -> signed UKI) with and
-# without the public MOK, plus a tampered UKI. All firmware writes go to a
-# temporary varstore. No host ESP or signing key is needed.
+# Negative Secure Boot probe: verify that shim/systemd-boot reject an unenrolled
+# MOK and a tampered UKI. (Positive Secure Boot boot is verified end-to-end by
+# install-test.sh on real installed disks.)
 set -euo pipefail
+source scripts/vm/firmware.sh
+
 image=${1:?supply a signed Podman image or unpacked rootfs path}
 repo_root=$(pwd)
-code=${OVMF_CODE:-/usr/share/OVMF/OVMF_CODE_4M.secboot.fd}
-template=${OVMF_VARS:-/usr/share/OVMF/OVMF_VARS_4M.fd}
-prepare_vars() {
-    local output=$1
-    shift
-    virt-fw-vars -i "$template" -o "$output" --enroll-microsoft --sb "$@"
-    test -s "$output"
-}
-mok_guid=605dab50-e046-4300-abb6-3dd810dd8b23
+code=$(secboot_ovmf_code)
+template=$(secboot_ovmf_vars)
+
 if [[ $image == --check-tooling ]]; then
     [[ -r $code && -r $template ]] || { echo "Missing OVMF pair: $code / $template" >&2; exit 1; }
     tmp=$(mktemp -d)
     trap 'rm -rf "$tmp"' EXIT
     openssl x509 -in files/boot-keys/modules/linux-module-cert.crt -outform DER -out "$tmp/test.der"
-    prepare_vars "$tmp/test.fd" --add-mok "$mok_guid" "$tmp/test.der"
+    prepare_secboot_vars "$tmp/test.fd" --add-mok "$MOK_GUID" "$tmp/test.der"
     exit 0
 fi
+
 sudo_cmd=()
-if [[ ${ROOTFUL:-0} == 1 ]]; then
-    sudo_cmd=(sudo)
-fi
+[[ ${ROOTFUL:-0} == 1 ]] && sudo_cmd=(sudo)
 podman=("${sudo_cmd[@]}" podman)
 tmp=$(mktemp -d)
 cid=
@@ -55,6 +50,7 @@ else
         'root=$1; found=""; count=0; for f in "$root"/boot/EFI/Linux/*.efi; do case "$f" in *.addon.efi) continue ;; esac; test -s "$f" || continue; found=$f; count=$((count + 1)); done; test "$count" = 1; echo "${found#"$root"}"' \
         _ "$image")
 fi
+
 mkdir -p esp/EFI/BOOT esp/EFI/Linux esp/loader/entries
 copy_path "$uki" esp/EFI/Linux/mercury.efi
 copy_path /usr/lib/mercury/secure-boot/shimx64.efi esp/EFI/BOOT/BOOTX64.EFI
@@ -85,15 +81,13 @@ uki_kib=$(( ($(stat -c %s esp/EFI/Linux/mercury.efi) + 1023) / 1024 ))
 esp_kib=$(( uki_kib + 65536 ))
 mkfs.fat -C esp.img "$esp_kib"
 mcopy -i esp.img -s esp/* ::/
-for mode in enrolled untrusted modified; do
+
+for mode in untrusted modified; do
     args=()
-    limit=15
-    if [[ $mode != untrusted ]]; then
-        args=(--add-mok "$mok_guid" mok.der)
-    fi
+    expected='Verification failed: (0x1A) Security Violation'
     if [[ $mode == modified ]]; then
-        limit=40
-        # Change one byte in the signed UKI payload, leaving the PE headers intact.
+        args=(--add-mok "$MOK_GUID" mok.der)
+        expected='Error loading EFI binary \EFI\Linux\mercury.efi: Security violation'
         python3 - <<'PYTHON'
 with open("esp/EFI/Linux/mercury.efi", "r+b") as uki_file:
     uki_file.seek(1024 * 1024)
@@ -102,40 +96,20 @@ with open("esp/EFI/Linux/mercury.efi", "r+b") as uki_file:
     uki_file.write(bytes([byte ^ 1]))
 PYTHON
         mcopy -o -i esp.img esp/EFI/Linux/mercury.efi ::/EFI/Linux/mercury.efi
-    elif [[ $mode == untrusted ]]; then
-        limit=40
     fi
-    echo "Testing Secure Boot ($mode)"
-    prepare_vars "$mode.fd" "${args[@]}"
-    rm -f serial ovmf.log
+    echo "Testing Secure Boot rejection ($mode)"
+    prepare_secboot_vars "$mode.fd" "${args[@]}"
+    rm -f serial
     rc=0
-    "${sudo_cmd[@]}" timeout "$limit" qemu-system-x86_64 -enable-kvm -machine q35,smm=on -cpu host -m 1024 \
+    "${sudo_cmd[@]}" timeout 40 qemu-system-x86_64 -enable-kvm -machine q35,smm=on -cpu host -m 1024 \
         -global driver=cfi.pflash01,property=secure,value=on \
         -drive "if=pflash,format=raw,readonly=on,file=$code" \
         -drive "if=pflash,format=raw,file=$mode.fd" -drive format=raw,file=esp.img,if=virtio,snapshot=on \
-        -debugcon file:ovmf.log -global isa-debugcon.iobase=0x402 \
         -net none -display none -serial stdio -no-reboot >serial 2>&1 || rc=$?
-    if [[ $mode == enrolled ]]; then
-        # The signed UKI has no root disk in this probe, so QEMU must stay alive
-        # running the booted kernel until timeout (124), with EFI console output
-        # and zero Secure Boot / loader errors (and ExitBootServices in ovmf.log
-        # when the OVMF build emits debugcon output).
-        if [[ $rc -eq 124 && -s serial ]] \
-            && ! grep -Eiq 'Security Violation|Verification failed|Error loading|BdsDxe: failed|Shell>|Boot Manager' serial \
-            && { [[ ! -s ovmf.log ]] || grep -Eiq 'ExitBootServices|mercury\.efi' ovmf.log; }; then
-            continue
-        fi
-    else
-        if [[ $mode == untrusted ]]; then
-            expected='Verification failed: (0x1A) Security Violation'
-        else
-            expected='Error loading EFI binary \EFI\Linux\mercury.efi: Security violation'
-        fi
-        if grep -Fo "$expected" serial; then
-            continue
-        fi
+    if grep -Fo "$expected" serial; then
+        continue
     fi
-    echo "Secure Boot probe failed ($mode, QEMU exit $rc)" >&2
+    echo "Secure Boot negative probe failed ($mode, QEMU exit $rc)" >&2
     tail -80 serial >&2
     exit 1
 done

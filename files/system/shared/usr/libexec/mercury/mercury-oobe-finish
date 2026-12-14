@@ -78,11 +78,9 @@ def enroll_tpm2(
     env = os.environ.copy()
     if passphrase is not None:
         env["PASSWORD"] = passphrase.decode("utf-8")
-    pcr_args = (
-        [f"--tpm2-public-key={pcr_public_key}", "--tpm2-public-key-pcrs=11"]
-        if pcr_public_key.is_file()
-        else []
-    )
+    if not pcr_public_key.is_file():
+        raise OobeFinishError(f"PCR 11 public key not found at {pcr_public_key}")
+    pcr_args = [f"--tpm2-public-key={pcr_public_key}", "--tpm2-public-key-pcrs=11"]
     for dev in luks_devs:
         _run_checked(
             ["systemd-cryptenroll", "--tpm2-device=auto", *pcr_args, f"--tpm2-pcrs={pcrs}", "--tpm2-pcrlock=", dev],
@@ -92,18 +90,10 @@ def enroll_tpm2(
     return luks_devs
 
 
-def enroll_secure_boot(
-    helper: Path = SECURE_BOOT_HELPER,
-    runner=subprocess.run,
-    passphrase: bytes | None = None,
-) -> bool:
+def enroll_secure_boot(helper: Path = SECURE_BOOT_HELPER, runner=subprocess.run) -> bool:
     if not helper.is_file():
         raise OobeFinishError(f"Secure Boot helper not found at {helper}")
-    env = None
-    if passphrase is not None:
-        env = os.environ.copy()
-        env["PASSWORD"] = passphrase.decode("utf-8")
-    _run_checked([str(helper), "enroll", "--yes"], runner=runner, env=env)
+    _run_checked([str(helper), "enroll", "--yes"], runner=runner)
     return True
 
 
@@ -145,6 +135,7 @@ def finish_oobe(
     if not has_human_user(homed_dir=homed_dir, passwd_path=passwd_path):
         raise OobeFinishError("refusing to complete OOBE before at least one user account exists")
 
+    sb_enrolled = enroll_secure_boot(helper=sb_helper, runner=runner) if enroll_sb else False
     tpm_devices = (
         enroll_tpm2(
             passphrase=passphrase,
@@ -155,11 +146,6 @@ def finish_oobe(
         )
         if enroll_tpm
         else []
-    )
-    sb_enrolled = (
-        enroll_secure_boot(helper=sb_helper, runner=runner, passphrase=passphrase if enroll_tpm else None)
-        if enroll_sb
-        else False
     )
 
     complete_marker = state_dir / "oobe-complete"

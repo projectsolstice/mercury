@@ -152,8 +152,10 @@ class TestOobeFinish(unittest.TestCase):
             calls.append(cmd)
             if cmd[0] == "lsblk":
                 return subprocess.CompletedProcess(cmd, 0, stdout="/dev/vda1 vfat\n/dev/vda2 crypto_LUKS\n", stderr="")
-            if cmd[0] in ("systemd-cryptenroll", str(fake_sb)):
+            if cmd[0] == "systemd-cryptenroll":
                 self.assertEqual(kwargs["env"]["PASSWORD"], "secret-pass")
+            elif cmd[0] == str(fake_sb):
+                self.assertNotIn("env", kwargs)
             return subprocess.CompletedProcess(cmd, 0, stdout="ok\n", stderr="")
 
         res = self._finish(enroll_tpm=True, passphrase=b"secret-pass", enroll_sb=True,
@@ -175,27 +177,20 @@ class TestOobeFinish(unittest.TestCase):
         )
         self.assertIn([str(fake_sb), "enroll", "--yes"], calls)
 
-    def test_tpm2_enrollment_falls_back_without_pcr_pubkey(self) -> None:
+    def test_tpm2_enrollment_fails_closed_without_pcr_pubkey(self) -> None:
         fake_tpm = self.root / "tpmrm0"
         fake_tpm.write_text("", encoding="utf-8")
-        calls: list[list[str]] = []
 
         def fake_run(cmd, **kwargs):
-            calls.append(cmd)
-            if cmd[0] == "lsblk":
-                return subprocess.CompletedProcess(cmd, 0, stdout="/dev/vda2 crypto_LUKS\n", stderr="")
-            return subprocess.CompletedProcess(cmd, 0, stdout="ok\n", stderr="")
+            return subprocess.CompletedProcess(cmd, 0, stdout="/dev/vda2 crypto_LUKS\n", stderr="")
 
-        oobe_finish.enroll_tpm2(
-            passphrase=b"pw",
-            runner=fake_run,
-            tpm_path=fake_tpm,
-            pcr_public_key=self.root / "missing.pem",
-        )
-        self.assertIn(
-            ["systemd-cryptenroll", "--tpm2-device=auto", "--tpm2-pcrs=7", "--tpm2-pcrlock=", "/dev/vda2"],
-            calls,
-        )
+        with self.assertRaises(oobe_finish.OobeFinishError):
+            oobe_finish.enroll_tpm2(
+                passphrase=b"pw",
+                runner=fake_run,
+                tpm_path=fake_tpm,
+                pcr_public_key=self.root / "missing.pem",
+            )
 
 
 class TestGreetdAndFlatpakNotify(unittest.TestCase):

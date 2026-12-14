@@ -39,11 +39,15 @@ config:
 
   - |
     install -d "%{install-root}/usr/lib/mercury/secure-boot"
-    openssl x509 -in modules/linux-module-cert.crt -outform DER \
+    cert=modules/linux-module-cert.crt
+    [ -s private/secure-boot.crt ] && cert=private/secure-boot.crt
+    openssl x509 -in "$cert" -outform DER \
       -out "%{install-root}/usr/lib/mercury/secure-boot/mercury-secure-boot.der"
 
   - |
-    install -Dm644 pcr/tpm2-pcr-public-key.pem \
+    pcr_pub=pcr/tpm2-pcr-public-key.pem
+    [ -s private/tpm2-pcr-public-key.pem ] && pcr_pub=private/tpm2-pcr-public-key.pem
+    install -Dm644 "$pcr_pub" \
       "%{install-root}%{indep-libdir}/systemd/tpm2-pcr-public-key.pem"
 
 sources:

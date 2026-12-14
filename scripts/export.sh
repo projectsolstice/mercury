@@ -45,15 +45,16 @@ verify_uki_digest() {
             echo "FAIL: signed UKI is missing lockdown=integrity in .cmdline" >&2
             exit 1
         fi
-        local pcrpkey expected_pcrpkey pcrsig
-        expected_pcrpkey=$(< "$PWD/files/boot-keys/pcr/tpm2-pcr-public-key.pem")
+        local pcrpkey expected_pcrpkey pcrsig pcr_pub_path="$PWD/files/boot-keys/pcr/tpm2-pcr-public-key.pem"
+        [[ -s "$PWD/files/boot-keys/private/tpm2-pcr-public-key.pem" ]] && pcr_pub_path="$PWD/files/boot-keys/private/tpm2-pcr-public-key.pem"
+        expected_pcrpkey=$(< "$pcr_pub_path")
         pcrpkey=$($SUDO_CMD python3 -I scripts/uki_pe.py "$uki" .pcrpkey --text)
         if [[ ${pcrpkey//$'\r'/} != "${expected_pcrpkey//$'\r'/}" ]]; then
-            echo "FAIL: signed UKI .pcrpkey does not match files/boot-keys/pcr/tpm2-pcr-public-key.pem" >&2
+            echo "FAIL: signed UKI .pcrpkey does not match $pcr_pub_path" >&2
             exit 1
         fi
-        if ! $SUDO_CMD cmp -s "$PWD/files/boot-keys/pcr/tpm2-pcr-public-key.pem" "$unpacked/usr/lib/systemd/tpm2-pcr-public-key.pem"; then
-            echo "FAIL: /usr/lib/systemd/tpm2-pcr-public-key.pem in image does not match repo key" >&2
+        if ! $SUDO_CMD cmp -s "$pcr_pub_path" "$unpacked/usr/lib/systemd/tpm2-pcr-public-key.pem"; then
+            echo "FAIL: /usr/lib/systemd/tpm2-pcr-public-key.pem in image does not match $pcr_pub_path" >&2
             exit 1
         fi
         pcrsig=$($SUDO_CMD python3 -I scripts/uki_pe.py "$uki" .pcrsig --text)
@@ -127,8 +128,10 @@ build_uki() {
     local signing=${secure_boot_signing:-false}
     local key="$PWD/files/boot-keys/private/secure-boot.key"
     local cert="$PWD/files/boot-keys/modules/linux-module-cert.crt"
+    [[ -s "$PWD/files/boot-keys/private/secure-boot.crt" ]] && cert="$PWD/files/boot-keys/private/secure-boot.crt"
     local pcr_key="$PWD/files/boot-keys/private/tpm2-pcr-private-key.pem"
     local pcr_pub="$PWD/files/boot-keys/pcr/tpm2-pcr-public-key.pem"
+    [[ -s "$PWD/files/boot-keys/private/tpm2-pcr-public-key.pem" ]] && pcr_pub="$PWD/files/boot-keys/private/tpm2-pcr-public-key.pem"
     local secret_mounts=()
     if [[ $signing == true ]]; then
         if [[ ! -s $key || ! -s $cert || ! -s $pcr_key || ! -s $pcr_pub ]]; then

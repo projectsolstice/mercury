@@ -83,9 +83,8 @@ if vm_ssh systemctl is-failed --quiet greetd.service; then
     vm_ssh 'cols=$(stty -F /dev/tty1 size | cut -d" " -f2); fold -w "$cols" /dev/vcs1 | sed "s/ *$//" | grep -v "^$"' || true
 fi
 
-source scripts/vm/verify.sh
 echo "==> Checking critical services..."
-if verify_guest vm_ssh; then
+if vm_ssh python3 - --ephemeral < scripts/vm/verify.py; then
     STATUS=0
 fi
 exit "$STATUS"

@@ -4,8 +4,8 @@ After=graphical.target greetd.service systemd-homed.service systemd-oomd.service
 
 [Service]
 Type=oneshot
-ExecStart=/bin/bash /etc/mercury-install-verify.sh
-# Send the result directly to the serial log polled by install-test.sh.
+ExecStart=/usr/bin/python3 /etc/mercury-install-verify.py
+ExecStopPost=/usr/bin/systemctl poweroff --no-block
 TTYPath=/dev/ttyS0
 StandardOutput=tty
 StandardError=inherit

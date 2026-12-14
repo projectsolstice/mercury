@@ -244,9 +244,27 @@ jobs:
           umask 077
           printf '%s\n' "$MERCURY_SECURE_BOOT_KEY" > files/boot-keys/private/secure-boot.key
 
+      # PR builds generate throw-away ephemeral Secure Boot + PCR 11 keys under
+      # files/boot-keys/private/ (keeping files/boot-keys/modules/linux-module-cert.crt
+      # untouched so linux.bst stays cached) so PRs exercise the exact same signed
+      # UKI, Secure Boot, LUKS2, and TPM2 pipeline as main without ever accessing
+      # production secrets. buildstream-ci.conf is read-only here, so nothing signed
+      # with ephemeral keys ever touches the GHCR artifact cache.
+      - name: Generate ephemeral test signing keys (PR)
+        if: env.SIGN != 'true'
+        run: |
+          umask 077
+          mkdir -p files/boot-keys/private
+          conf=$(mktemp); trap 'rm -f "$conf"' EXIT
+          printf '[req]\ndistinguished_name=dn\nprompt=no\nx509_extensions=ext\n[dn]\nO=Project Solstice\nOU=Mercury\nCN=TEST Mercury Secure Boot Signing Key - do not ship\n[ext]\nbasicConstraints=critical,CA:FALSE\nkeyUsage=digitalSignature\nextendedKeyUsage=codeSigning\nsubjectKeyIdentifier=hash\nauthorityKeyIdentifier=keyid\n' > "$conf"
+          openssl req -x509 -new -quiet -config "$conf" -newkey rsa:4096 -sha256 -nodes -days 36500 \
+            -keyout files/boot-keys/private/secure-boot.key -out files/boot-keys/private/secure-boot.crt
+          openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 -out files/boot-keys/private/tpm2-pcr-private-key.pem
+          openssl pkey -in files/boot-keys/private/tpm2-pcr-private-key.pem -pubout -out files/boot-keys/private/tpm2-pcr-public-key.pem
+          chmod 644 files/boot-keys/private/secure-boot.crt files/boot-keys/private/tpm2-pcr-public-key.pem
+
       # BuildStream schedules the signed EFI chain and modules via oci/mercury.bst.
       - name: Build signed image
-        if: env.SIGN == 'true'
         env:
           BST_FLAGS: --no-interactive --config /src/buildstream-ci.conf
           BUILD_SECURE_BOOT_SIGNING: 'true'
@@ -268,7 +286,7 @@ jobs:
         id: checkout-rootfs
         env:
           BST_FLAGS: --no-interactive
-          BUILD_SECURE_BOOT_SIGNING: ${{ env.SIGN }}
+          BUILD_SECURE_BOOT_SIGNING: 'true'
         run: |
           scratch=$(mktemp -d .build-out.XXXXXXXX)
           echo "scratch=$scratch" >> "$GITHUB_OUTPUT"
@@ -294,7 +312,7 @@ jobs:
         timeout-minutes: 30
         env:
           BUILD_IMAGE_NAME: ${{ env.IMAGE_NAME }}
-          BUILD_SECURE_BOOT_SIGNING: ${{ env.SIGN }}
+          BUILD_SECURE_BOOT_SIGNING: 'true'
           CHUNKAH_MAX_LAYERS: "120"
           OCI_IMAGE_REVISION: ${{ github.sha }}
           SCRATCH: ${{ steps.checkout-rootfs.outputs.scratch }}
@@ -330,29 +348,16 @@ jobs:
           wait "$cleanup"
 
       - name: Remove signing keys
-        if: always() && env.SIGN == 'true'
-        run: rm -f files/boot-keys/private/secure-boot.key files/boot-keys/private/tpm2-pcr-private-key.pem
+        if: always()
+        run: rm -f files/boot-keys/private/secure-boot.key files/boot-keys/private/secure-boot.crt files/boot-keys/private/tpm2-pcr-private-key.pem files/boot-keys/private/tpm2-pcr-public-key.pem
 
-      # PR builds run the fast ephemeral boot-test (~1.5m). Main/dispatch runs
-      # the unified install-test below, which exercises real unencrypted + LUKS2
-      # installs, composefs, OOBE, and all runtime boot-test checks in one VM.
-      - name: Boot-test image (PR)
-        if: env.SIGN != 'true'
-        timeout-minutes: 15
-        env:
-          BOOT_TEST_TIMEOUT: "360"
-          BOOT_TEST_LOG_DIR: logs/boot-test
-        run: |
-          mkdir -p "$BOOT_TEST_LOG_DIR"
-          sudo bash scripts/vm/boot-rootfs.sh "$MERCURY_ROOTFS" "$PWD/$BOOT_TEST_LOG_DIR" "$BOOT_TEST_TIMEOUT"
-
-      # Run Secure Boot and install tests concurrently on separate disks and
-      # firmware; both must pass before publishing.
-      - name: Test Secure Boot and install (main)
-        if: env.SIGN == 'true'
+      # Run negative Secure Boot probe and full install-test (unencrypted + LUKS2
+      # + swtpm PCR 11+7 auto-unlock) concurrently on both PRs and main.
+      - name: Test Secure Boot and install
         timeout-minutes: 40
         env:
           INSTALL_TEST_TIMEOUT: "600"
+          REQUIRE_SECURE_BOOT: "1"
         run: |
           export PATH="${RUNNER_TEMP}/firmware/bin:$PATH"
           ROOTFUL=1 timeout 5m bash scripts/secure_boot_test.sh "$MERCURY_ROOTFS" &

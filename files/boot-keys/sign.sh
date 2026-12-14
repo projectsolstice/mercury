@@ -9,6 +9,7 @@ set -euo pipefail
 
 key=private/secure-boot.key
 cert=modules/linux-module-cert.crt
+[ -s private/secure-boot.crt ] && cert=private/secure-boot.crt
 
 if [ ! -s "$key" ]; then
     echo "FATAL: no signing key at $key; CI writes it from MERCURY_SECURE_BOOT_KEY" >&2

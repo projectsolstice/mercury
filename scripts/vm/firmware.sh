@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
-# Code and writable NVRAM must come from the same firmware build.
+# Shared OVMF firmware & Secure Boot NVRAM setup for VM tests.
+MOK_GUID=605dab50-e046-4300-abb6-3dd810dd8b23
+
 prepare_firmware() {
     local vars=$1 code template
     for code in \
@@ -22,4 +24,21 @@ prepare_firmware() {
     done
     echo "ERROR: no matching OVMF firmware and variable store for $vars" >&2
     return 1
+}
+
+secboot_ovmf_code() {
+    echo "${OVMF_CODE:-/usr/share/OVMF/OVMF_CODE_4M.secboot.fd}"
+}
+
+secboot_ovmf_vars() {
+    echo "${OVMF_VARS:-/usr/share/OVMF/OVMF_VARS_4M.fd}"
+}
+
+prepare_secboot_vars() {
+    local output=$1
+    shift
+    local template
+    template=$(secboot_ovmf_vars)
+    virt-fw-vars -i "$template" -o "$output" --enroll-microsoft --sb "$@"
+    test -s "$output"
 }
