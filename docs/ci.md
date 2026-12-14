@@ -20,21 +20,18 @@ Workflow YAML under `.github/workflows/` is the source of truth.
 
 - **Lazy pulls & incremental pushes**: packs download on demand and upload immediately after each build; `main` dispatches up to 3 continuations if a cold build hits the time budget.
 - **Mercury-only, artifacts-only**: skips artifacts already served by `gbm.gnome.org` or `cache.freedesktop-sdk.io`, and refuses source pushes (so local checkout files / Secure Boot keys never leave the runner).
-- **Parallel slices**: `kernel`, `desktop`, and `userland` push unsigned artifacts in parallel before `image` assembles `oci/mercury.bst`.
-
-Desktop and userland select Mercury packages from the evaluated runtime graph and build them with `--deps none`. BuildStream still resolves build dependencies on cache misses. The kernel slice builds the complete unsigned boot layer. The image job pulls the full runtime closure once for assembly.
+- **Parallel slices**: `kernel`, `desktop`, and `userland` push unsigned artifacts in parallel before `image` assembles `oci/mercury.bst`. The `desktop` and `userland` slices extract Mercury packages from the evaluated runtime graph and build them with `--deps none` (BuildStream still resolves build dependencies on misses); `kernel` builds the full unsigned boot layer. The `image` job pulls the complete runtime closure once for assembly.
 
 ## Final image job
 
-The image job uses a read-only cache. On signed builds, BuildStream resolves the EFI chain and signed modules as part of the final image graph after the unsigned base is ready. The key stays local through checkout.
+The `image` job uses a read-only cache. On `main`, BuildStream stages the local Secure Boot key, builds the signed boot layer and `oci/mercury.bst`, and checks out a private (non-hardlinked) copy of the rootfs before removing the key. Cache cleanup and VM tooling setup run in the background while Chunkah packs the image, and both finish before VM tests start.
 
-BuildStream checks out a private copy of the prepared filesystem. The workflow removes the signing key before restoring metadata and running Chunkah. The checkout cannot share hardlinks with the cache because packaging changes file ownership, permissions and contents. Cache cleanup and VM tooling installation overlap packaging and must finish before VM testing.
+CI keeps the resulting OCI layout, verifies its config labels, unpacks it with `umoci raw unpack`, checks the restored filesystem metadata, and runs `just lint` via Podman's `--rootfs` mode.
 
-CI keeps the final OCI layout and unpacks it with `umoci raw unpack`. It verifies the OCI labels and filesystem metadata before linting with Podman’s `--rootfs` mode. PRs boot this disposable tree over virtiofs with QEMU. The guest reports the runtime checks over serial. Local `just boot-test` still uses bcvk.
+- **PR builds**: boot the unpacked rootfs directly in QEMU over `virtiofs` and stream guest checks over serial. (Local `just boot-test` still uses `bcvk`.)
+- **Main builds**: run the Secure Boot probe and `install-test` concurrently against the same OCI layout using separate disks and firmware, then publish with `skopeo copy` (zstd-compressed) once both pass.
 
-On main, the installer reads the same OCI layout that Skopeo publishes with zstd compression. The Secure Boot probe and install test run concurrently against the same image with separate disks and firmware. Both must pass before publishing.
-
-Renovate tracks the `virt-firmware` PyPI version in the workflow. Build-labeled PRs use a disposable OVMF variable store and the public module certificate to check the enrollment command. Signed builds also boot the actual EFI chain.
+Renovate tracks `virt-firmware` in `build.yml` and `chunkah` in `Justfile`. PR builds verify `virt-fw-vars` enrollment against a disposable OVMF varstore and the public module certificate; signed builds also boot the full EFI chain.
 
 ## Secrets & Variables
 

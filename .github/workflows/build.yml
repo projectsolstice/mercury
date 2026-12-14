@@ -111,7 +111,7 @@ jobs:
         uses: ./.github/actions/bst-build
         with:
           targets: ${{ matrix.targets }}
-          # The kernel slice produces a complete boot layer, not a package stack.
+          # Kernel slice builds the full boot layer.
           package-slice: ${{ matrix.name != 'kernel' }}
           cache-push: 'true'
           registry-token: ${{ github.token }}
@@ -167,9 +167,8 @@ jobs:
           ' </dev/null >/dev/null 2>&1 &
           echo $! > "${RUNNER_TEMP}/disk-cleanup.pid"
 
-      # Assemble the unsigned image (on PRs) or the shared base (on main, where
-      # the signing pass below builds the signed boot layer and oci/mercury.bst).
-      # Keep assembled filesystems and signing artifacts on this runner.
+      # Assemble the unsigned image on PRs, or the shared base on main (the
+      # signing pass below adds the signed boot layer).
       - name: Build image
         id: bst
         uses: ./.github/actions/bst-build
@@ -221,8 +220,7 @@ jobs:
           umask 077
           printf '%s\n' "$MERCURY_SECURE_BOOT_KEY" > files/boot-keys/private/secure-boot.key
 
-      # The signed boot stack already depends on the EFI chain and signed
-      # modules. Let BuildStream schedule both in the final image graph.
+      # BuildStream schedules the signed EFI chain and modules via oci/mercury.bst.
       - name: Build signed image
         if: env.SIGN == 'true'
         env:
@@ -239,11 +237,10 @@ jobs:
           fi
           df -h /
 
-      # Export directly from the local BuildStream CAS populated above (no
-      # localhost proxy needed). Keep the Secure Boot key present until checkout
-      # finishes: it is a local BST source, so removing it earlier changes
-      # oci/mercury.bst's cache key and causes `bst artifact checkout` to miss.
-      - name: Check out prepared rootfs
+      # Export from the local CAS. Keep the Secure Boot key present until
+      # checkout finishes: it is a local BST source, so deleting it earlier
+      # changes oci/mercury.bst's cache key and causes checkout to miss.
+      - name: Check out rootfs
         id: checkout-rootfs
         env:
           BST_FLAGS: --no-interactive
@@ -259,12 +256,12 @@ jobs:
         if: always() && env.SIGN == 'true'
         run: rm -f files/boot-keys/private/secure-boot.key
 
-      # Reclaim the CAS while Chunkah packs the independent checkout.
-      # Finish cleanup before the install test allocates both 30 GiB disks.
-      - name: Pack OCI image, lint and prepare VM tests
+      # Reclaim the CAS while Chunkah packs; wait before install-test allocates both 30 GiB disks.
+      - name: Pack, verify, and lint image
         timeout-minutes: 30
         env:
           BUILD_IMAGE_NAME: ${{ env.IMAGE_NAME }}
+          CHUNKAH_MAX_LAYERS: "120"
           OCI_IMAGE_REVISION: ${{ github.sha }}
           SCRATCH: ${{ steps.checkout-rootfs.outputs.scratch }}
           # renovate: datasource=pypi depName=virt-firmware
@@ -273,19 +270,24 @@ jobs:
           just cache-proxy stop
           sudo rm -rf "${HOME}/.cache/buildstream" "${RUNNER_TEMP}/cache-proxy" &
           cleanup=$!
-          bash scripts/vm/setup-ci.sh &
+          tooling_log="${RUNNER_TEMP}/vm-tooling.log"
+          bash scripts/vm/setup-ci.sh >"$tooling_log" 2>&1 &
           tooling=$!
           just pack-checked-out "$SCRATCH"
-          wait "$tooling"
+          if ! wait "$tooling"; then
+            echo "::error::VM tooling installation failed:"
+            cat "$tooling_log" || true
+            exit 1
+          fi
           sudo rm -rf -- "$SCRATCH/bundle/rootfs"
           set -o pipefail
           sudo skopeo inspect --config "oci:$MERCURY_OCI:latest" |
-            jq -e --arg revision "$GITHUB_SHA" '
+            jq -e --arg revision "$GITHUB_SHA" --argjson max_layers "$CHUNKAH_MAX_LAYERS" '
               .architecture == "amd64" and .os == "linux" and
               .config.Labels["containers.bootc"] == "1" and
               .config.Labels["org.opencontainers.image.revision"] == $revision and
-              (.rootfs.diff_ids | length | . > 0 and . <= 120)'
-          echo "==> Unpacking the final OCI layers for verification"
+              (.rootfs.diff_ids | length | . > 0 and . <= $max_layers)'
+          echo "==> Unpacking OCI image..."
           sudo umoci raw unpack --image "$MERCURY_OCI:latest" "$MERCURY_ROOTFS"
           sudo python3 -I scripts/image_rootfs.py verify "$MERCURY_ROOTFS" "$SCRATCH/bundle/metadata.jsonl"
           just lint
@@ -304,9 +306,9 @@ jobs:
           mkdir -p "$BOOT_TEST_LOG_DIR"
           sudo bash scripts/vm/boot-rootfs.sh "$MERCURY_ROOTFS" "$PWD/$BOOT_TEST_LOG_DIR" "$BOOT_TEST_TIMEOUT"
 
-      # Both tests read the same image and use independent disks and firmware.
-      # Collect both exit codes before allowing any publication.
-      - name: Verify Secure Boot and test installation (main)
+      # Run Secure Boot and install tests concurrently on separate disks and
+      # firmware; both must pass before publishing.
+      - name: Test Secure Boot and install (main)
         if: env.SIGN == 'true'
         timeout-minutes: 40
         env:
@@ -353,7 +355,7 @@ jobs:
           set -euo pipefail
           ok=false
           for attempt in 1 2 3; do
-            if sudo skopeo copy --format oci --dest-compress-format zstd \
+            if sudo skopeo copy --format oci --dest-compress-format zstd --dest-force-compress-format \
               --digestfile "${RUNNER_TEMP}/digest.txt" "oci:$MERCURY_OCI:latest" "docker://${IMAGE}:${SHA}"; then ok=true; break; fi
             echo "push attempt ${attempt} failed"; sleep 5
           done
@@ -440,7 +442,7 @@ jobs:
           retention-days: 90
           if-no-files-found: ignore
 
-      - name: Remove disposable image and rootfs
+      - name: Clean up scratch directory
         if: always() && steps.checkout-rootfs.outputs.scratch != ''
         env:
           SCRATCH: ${{ steps.checkout-rootfs.outputs.scratch }}

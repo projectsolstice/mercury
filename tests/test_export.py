@@ -1,6 +1,5 @@
 """Exercise the packaging order without BuildStream, Podman or root."""
 from pathlib import Path
-import shutil
 import subprocess
 import tempfile
 import unittest
@@ -12,10 +11,8 @@ class ExportTests(unittest.TestCase):
     def run_export(self, fail=False, ci=True):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            (root / "scripts").mkdir()
-            shutil.copy(ROOT / "scripts/pack-image.sh", root / "scripts")
             result = subprocess.run(["bash", "-c", r'''
-                image=mercury:latest SUDO_CMD=""
+                image=mercury:latest SUDO_CMD="" chunkah_image=chunkah:test
                 OCI_IMAGE_CREATED="" OCI_IMAGE_REVISION=revision OCI_IMAGE_VERSION=release
                 fail=$2
                 fixture() {
@@ -57,7 +54,6 @@ class ExportTests(unittest.TestCase):
                 self.assertNotIn("tag final", calls)
             else:
                 self.assertLess(calls.index(" verify "), calls.index("tag final"))
-                self.assertEqual((root / ".build-ownership/final.tsv").read_text(), "ownership\n")
             return calls
 
     def test_ci_packs_once(self):

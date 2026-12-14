@@ -20,6 +20,15 @@
       "datasourceTemplate": "docker"
     },
     {
+      "customType": "regex",
+      "description": "chunkah OCI packer image",
+      "managerFilePatterns": ["/^Justfile$/"],
+      "matchStrings": [
+        "(?<depName>quay\\.io/coreos/chunkah):(?<currentValue>v[\\d.]+)@(?<currentDigest>sha256:[a-f0-9]{64})"
+      ],
+      "datasourceTemplate": "docker"
+    },
+    {
       // The cosign image `mercury verify` runs on installed systems.
       "customType": "regex",
       "description": "cosign image in the mercury CLI",
@@ -36,6 +45,7 @@
       "description": "Build tooling and image contents: run the full build, and a person merges after it is green",
       "matchDepNames": [
         "registry.gitlab.com/freedesktop-sdk/infrastructure/freedesktop-sdk-docker-images/bst2",
+        "quay.io/coreos/chunkah",
         "virt-firmware",
         "ghcr.io/sigstore/cosign/cosign"
       ],

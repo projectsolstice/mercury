@@ -96,7 +96,7 @@ def stamp(path, version):
 
 
 def restore(root, metadata, owners, version):
-    """Restore a private, non-hardlinked checkout. The caller chroots first."""
+    """Restore metadata on a private checkout (caller must chroot first)."""
     components = {}
     for line in owners:
         if line.startswith("#") or not line.strip():
@@ -138,11 +138,11 @@ def restore(root, metadata, owners, version):
             os.setxattr(path, "user.component", component)
             os.setxattr(path, "user.update-interval", interval)
         os.utime(path, (epoch, epoch), follow_symlinks=False)
-    print(f"Restored {len(seen)} filesystem entries")
+    print(f"Restored {len(seen)} entries")
 
 
 def verify(root, metadata):
-    """Check the imported layers, including privileged bits and binary file capabilities."""
+    """Verify modes, ownership, hardlinks, xattrs, and boot mount points."""
     seen = set()
     for line in metadata:
         rel, mode, uid, gid, attrs, link = json.loads(line)
@@ -154,13 +154,21 @@ def verify(root, metadata):
         if (info.st_mode, info.st_uid, info.st_gid) != (mode, uid, gid):
             raise ValueError(f"import changed mode or ownership: {rel} "
                              f"expected {mode:o} {uid}:{gid}, got {info.st_mode:o} {info.st_uid}:{info.st_gid}")
+        if link is not None:
+            target = (root / link.lstrip("/")).lstat()
+            if (info.st_dev, info.st_ino) != (target.st_dev, target.st_ino):
+                raise ValueError(f"import broke hardlink: {rel} -> {link}")
         for key, value in attrs.items():
-            if os.getxattr(path, key, follow_symlinks=False).hex() != value:
+            try:
+                actual = os.getxattr(path, key, follow_symlinks=False).hex()
+            except OSError as exc:
+                raise ValueError(f"import dropped {key}: {rel}") from exc
+            if actual != value:
                 raise ValueError(f"import changed {key}: {rel}")
     for name in ("dev", "proc", "sys", "run"):
         if "/" + name not in seen or not stat.S_ISDIR((root / name).lstat().st_mode):
             raise ValueError(f"missing boot mount point: /{name}")
-    print(f"Verified {len(seen)} imported filesystem entries")
+    print(f"Verified {len(seen)} entries")
 
 
 def main():

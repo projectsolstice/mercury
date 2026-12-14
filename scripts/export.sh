@@ -1,8 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# CI checks out separately so it can delete the Secure Boot key before
-# running any packaging tools. Local exports perform both steps here.
+# CI checks out separately so it can delete the Secure Boot key before packing.
 if [[ ${1:-} == --checked-out ]]; then
     scratch=$2
     [[ $scratch =~ ^\.build-out\.[a-zA-Z0-9]+$ && -d $scratch && ! -L $scratch ]] || exit 1
@@ -25,10 +24,9 @@ mkdir "$scratch/output"
 $SUDO_CMD chown root:root "$scratch"
 $SUDO_CMD chmod 0700 "$scratch"
 bundle="$PWD/$scratch/bundle"
-# A normal checkout is required. Hardlinked files would let chown, chmod
-# and the version stamp modify BuildStream's cache.
+# Must be a non-hardlinked checkout so chown, chmod, and os-release edits don't touch BST's cache.
 date_tag=$(date -u +%Y%m%d)
-echo "==> Preparing the checked-out filesystem for Chunkah..."
+echo "==> Restoring rootfs metadata..."
 $SUDO_CMD python3 -I scripts/image_rootfs.py restore "$bundle" "$date_tag"
 
 labels=(
@@ -45,7 +43,18 @@ labels=(
 [[ -n $OCI_IMAGE_CREATED ]] && labels+=(--label "org.opencontainers.image.created=$OCI_IMAGE_CREATED")
 [[ -n $OCI_IMAGE_REVISION ]] && labels+=(--label "org.opencontainers.image.revision=$OCI_IMAGE_REVISION")
 
-source scripts/pack-image.sh
+pack_image() {
+    local rootfs=$1 output=$2
+    shift 2
+    $SUDO_CMD podman pull --retry 2 --retry-delay 10s "${chunkah_image:?}"
+    $SUDO_CMD podman run --rm --pull never --security-opt label=type:unconfined_t \
+        -v "${rootfs}:/chunkah:ro" -v "${output}:/chunkah-output:rw" \
+        -e "CHUNKAH_ROOTFS=/chunkah" \
+        "$chunkah_image" build --max-layers "${CHUNKAH_MAX_LAYERS:-120}" --prune /sysroot/ \
+        "$@" --label ostree.commit- --label ostree.final-diffid- \
+        --output oci:/chunkah-output/image
+}
+
 if [[ ${1:-} == --checked-out ]]; then
     # The runner retains the OCI layout through testing and publication.
     pack_image "$bundle/rootfs" "$PWD/$scratch/output" --tag latest "${labels[@]}"
@@ -53,11 +62,11 @@ if [[ ${1:-} == --checked-out ]]; then
     exit 0
 fi
 pack_image "$bundle/rootfs" "$PWD/$scratch/output" "${labels[@]}"
-import_image "$PWD/$scratch/output"
+echo "==> Importing OCI image..."
+NEW_ID=$($SUDO_CMD podman pull --quiet "oci:$PWD/$scratch/output/image")
+NEW_ID=${NEW_ID#sha256:}
 mounted=$($SUDO_CMD podman image mount "$NEW_ID")
 $SUDO_CMD python3 -I scripts/image_rootfs.py verify "$mounted" "$bundle/metadata.jsonl"
 $SUDO_CMD podman image umount "$NEW_ID" >/dev/null
 mounted=
 $SUDO_CMD podman tag "$NEW_ID" "$image"
-mkdir -p .build-ownership
-$SUDO_CMD cat "$bundle/ownership.tsv" >".build-ownership/$NEW_ID.tsv"

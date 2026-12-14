@@ -9,7 +9,7 @@ inputs:
     description: Space-separated BuildStream targets to build.
     required: true
   package-slice:
-    description: Build only Mercury packages in the supplied runtime stacks.
+    description: Build only Mercury packages from the target stacks.
     default: 'false'
   cache-push:
     description: Push built artifacts to the ghcr cache ('true' or 'false').

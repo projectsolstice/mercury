@@ -9,6 +9,7 @@ export image := image_name + ":" + image_tag
 export secure_boot_signing := env("BUILD_SECURE_BOOT_SIGNING", "false")
 export base_dir := env("BUILD_BASE_DIR", ".")
 export bst2_image := env("BST2_IMAGE", "registry.gitlab.com/freedesktop-sdk/infrastructure/freedesktop-sdk-docker-images/bst2:latest@sha256:1fd500d753dc87d74bfd53c10d6bd45be1ecfe078952db6c576f5534a44185db")
+export chunkah_image := env("CHUNKAH_IMAGE", "quay.io/coreos/chunkah:v0.6.0@sha256:ff8b8b466a942ec6000445d4001fc661e2fc5a952ad9ee29b4de9ab09d1d1708")
 export SUDO_CMD := if `id -u` == "0" { "" } else { "sudo" }
 export vm_ram := env("VM_RAM", "8192")
 export vm_cpus := env("VM_CPUS", "4")
@@ -121,7 +122,7 @@ build:
     just export
 
 [group('build')]
-[doc('Pack the prepared filesystem with Chunkah and load the OCI image into Podman')]
+[doc('Pack oci/mercury.bst with Chunkah and load it into Podman')]
 export:
     @bash scripts/export.sh
 
@@ -133,7 +134,7 @@ pack-checked-out scratch:
 [doc('Remove generated build and test artifacts')]
 clean:
     rm -f bootable.raw .ovmf-vars.fd mercury-live.iso install-test.raw install-test-luks.raw install-test-serial.log install-test-vars.fd
-    rm -rf .build-out .build-ownership logs/boot-test
+    $SUDO_CMD rm -rf .build-out .build-out.* .build-ownership logs/boot-test
 
 [group('build')]
 [doc('Build the offline UEFI live installer ISO from a local OCI image')]
@@ -158,18 +159,13 @@ install-test $base_dir=base_dir:
     @if [ -z "${MERCURY_ROOTFS:-}" ]; then just _require-image; fi
     @bash scripts/vm/install-test.sh
 
-[group('build')]
-[doc('Rechunk an image into content-addressed layers with chunkah')]
-chunkify $image_ref:
-    @bash scripts/chunkify.sh
-
 [group('vm')]
 [doc('Boot the built image in an ephemeral bcvk VM')]
 boot-fast: _require-bcvk
     $SUDO_CMD bcvk ephemeral run-ssh --memory "${vm_ram}M" --vcpus "$vm_cpus" "localhost/$image"
 
 [group('vm')]
-[doc('Boot the image headless and check graphical.target (CI smoke test)')]
+[doc('Boot the image headless and run runtime checks')]
 boot-test: _require-bcvk
     @bash scripts/vm/boot-test.sh
 

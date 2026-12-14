@@ -71,6 +71,10 @@ class RootfsTests(unittest.TestCase):
         self.release.chmod(0o777)
         with self.metadata.open() as meta, self.assertRaisesRegex(ValueError, "ownership"):
             image.verify(self.root, meta)
+        self.release.chmod(0o640)
+        os.removexattr(self.release, "user.fixture")
+        with self.metadata.open() as meta, self.assertRaisesRegex(ValueError, "dropped user.fixture"):
+            image.verify(self.root, meta)
 
     def test_missing_mount_target_fails_before_boot(self):
         (self.root / "sys").rmdir()
@@ -86,6 +90,13 @@ class RootfsTests(unittest.TestCase):
         with self.metadata.open() as meta, self.owners.open() as owners:
             image.restore(self.root, meta, owners, "20261214")
         self.assertTrue(self.release.samefile(self.root / "same"))
+        with self.metadata.open() as meta:
+            image.verify(self.root, meta)
+        (self.root / "same").unlink()
+        (self.root / "same").write_bytes(self.release.read_bytes())
+        (self.root / "same").chmod(self.release.stat().st_mode & 0o7777)
+        with self.metadata.open() as meta, self.assertRaisesRegex(ValueError, "hardlink"):
+            image.verify(self.root, meta)
 
     def test_capabilities_follow_ownership_and_mode(self):
         info = self.release.stat()

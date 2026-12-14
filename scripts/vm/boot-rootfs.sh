@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Boot a disposable umoci extraction. Only the PR runner uses this tree.
+# Boot an unpacked rootfs over virtiofs (used by PR CI; mutates the tree in place).
 set -euo pipefail
 root=${1:?rootfs}
 logs=${2:?log directory}
@@ -17,7 +17,9 @@ cleanup() {
         wait "$pid" 2>/dev/null
     done
     if (( status )); then
-        tail -n 150 "$serial" "$logs/virtiofsd.log"
+        for log in "$serial" "$logs/virtiofsd.log"; do
+            [[ -s $log ]] && tail -n 150 "$log"
+        done
     fi
     rm -rf "$work"
     exit "$status"
@@ -27,8 +29,7 @@ kernels=("$root"/usr/lib/modules/*/vmlinuz)
 [[ ${#kernels[@]} == 1 && -s ${kernels[0]} ]]
 cp "${kernels[0]%/*}/initramfs.img" "$work/initrd"
 
-# Attach a single systemd mount to initrd-root-fs.target. With no root=
-# argument, the initramfs doesn't try to discover a second block-device root.
+# Mount virtiofs on /sysroot in the initramfs (no root= arg, so systemd skips block-device discovery).
 units="$work/extra/usr/lib/systemd/system"
 mkdir -p "$units/initrd-root-fs.target.requires"
 cat >"$units/sysroot.mount" <<'UNIT'
@@ -48,12 +49,16 @@ size=$(stat -c %s "$work/initrd")
 truncate -s "$(( (size + 3) / 4 * 4 ))" "$work/initrd"
 (cd "$work/extra" && find usr -print0 | cpio --null -o -H newc) >>"$work/initrd"
 
-# Use the same guest checks as the installed VM, without a network or SSH.
+# Run the same guest checks as install-test, reporting over serial.
 system="$root/etc/systemd/system"
-mkdir -p "$system/graphical.target.wants"
+mkdir -p "$system/graphical.target.wants" "$system/mercury-install-verify.service.d"
 install -m755 scripts/vm/verify.sh "$root/etc/mercury-install-verify.sh"
 install -m644 scripts/vm/verify.service "$system/mercury-install-verify.service"
-sed -i '/^ExecStart=/s/$/ --ephemeral/' "$system/mercury-install-verify.service"
+cat >"$system/mercury-install-verify.service.d/ephemeral.conf" <<'DROPIN'
+[Service]
+ExecStart=
+ExecStart=/bin/bash /etc/mercury-install-verify.sh --ephemeral
+DROPIN
 ln -sf ../mercury-install-verify.service "$system/graphical.target.wants/"
 ln -sf /dev/null "$system/serial-getty@ttyS0.service"
 
@@ -67,10 +72,13 @@ for _ in {1..100}; do
     sleep .1
 done
 [[ -S "$work/fs.sock" ]]
-# As in the local bcvk test, request a VESA framebuffer for simpledrm.
-# Headless QEMU otherwise starts in VGA text mode with no DRM device for niri.
-qemu-system-x86_64 -vga std -enable-kvm -machine q35,memory-backend=mem -cpu host -smp 4 -m 4096 \
-    -object memory-backend-memfd,id=mem,size=4096M,share=on \
+cpus=${vm_cpus:-4}
+ram=${vm_ram:-4096}
+# Request a VESA framebuffer for simpledrm (headless QEMU otherwise starts in
+# VGA text mode with no DRM device for niri). Mask bootloader-update (no ESP)
+# and journal-flush (unnecessary over ephemeral virtiofs).
+qemu-system-x86_64 -vga std -enable-kvm -machine q35,memory-backend=mem -cpu host -smp "$cpus" -m "$ram" \
+    -object "memory-backend-memfd,id=mem,size=${ram}M,share=on" \
     -chardev socket,id=fs,path="$work/fs.sock" -device vhost-user-fs-pci,chardev=fs,tag=mercury \
     -kernel "${kernels[0]}" -initrd "$work/initrd" \
     -append 'vga=791 console=tty0 console=ttyS0 rw selinux=0 mercury.oobe=0 systemd.show_status=true systemd.log_target=console systemd.mask=bootloader-update.service systemd.mask=systemd-journal-flush.service' \
@@ -78,7 +86,10 @@ qemu-system-x86_64 -vga std -enable-kvm -machine q35,memory-backend=mem -cpu hos
 qemu_pid=$!
 deadline=$((SECONDS + limit))
 until grep -aqE 'MERCURY_INSTALL_VERIFY_(PASS|FAIL)' "$serial" 2>/dev/null; do
-    kill -0 "$qemu_pid"
+    if ! kill -0 "$qemu_pid" 2>/dev/null; then
+        echo "FAIL: VM exited before verification completed" >&2
+        exit 1
+    fi
     (( SECONDS < deadline )) || { echo "VM verification timed out" >&2; exit 1; }
     sleep 1
 done

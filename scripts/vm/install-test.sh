@@ -31,7 +31,7 @@ source_ref="containers-storage:localhost/$image"
 if [[ -n ${MERCURY_ROOTFS:-} ]]; then
     target=(--rootfs "$MERCURY_ROOTFS:O")
     storage=(-v "${MERCURY_OCI:?}:/run/mercury-oci:ro")
-    source_ref=oci:/run/mercury-oci
+    source_ref=oci:/run/mercury-oci:latest
 fi
 
 install_disk() {

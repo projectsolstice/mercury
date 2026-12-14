@@ -2,7 +2,7 @@
 # Boot the published EFI chain with and without the public MOK. All firmware
 # writes go to a temporary varstore. No host ESP or signing key is needed.
 set -euo pipefail
-image=${1:?supply a signed local Podman image}
+image=${1:?supply a signed Podman image or unpacked rootfs path}
 code=${OVMF_CODE:-/usr/share/OVMF/OVMF_CODE_4M.secboot.fd}
 template=${OVMF_VARS:-/usr/share/OVMF/OVMF_VARS_4M.fd}
 prepare_vars() {
@@ -20,12 +20,12 @@ if [[ $image == --check-tooling ]]; then
     prepare_vars "$tmp/test.fd" --add-mok "$mok_guid" "$tmp/test.der"
     exit 0
 fi
-podman=(podman)
-qemu=(timeout 40 qemu-system-x86_64)
+sudo_cmd=()
 if [[ ${ROOTFUL:-0} == 1 ]]; then
-    podman=(sudo podman)
-    qemu=(sudo timeout 40 qemu-system-x86_64)
+    sudo_cmd=(sudo)
 fi
+podman=("${sudo_cmd[@]}" podman)
+qemu=("${sudo_cmd[@]}" timeout 40 qemu-system-x86_64)
 tmp=$(mktemp -d)
 cid=
 cleanup() {
@@ -34,23 +34,26 @@ cleanup() {
 }
 trap cleanup EXIT
 cd "$tmp"
-target=(--pull=never "$image")
-if [[ $image == /* ]]; then
-    target=(--rootfs "$image:O")
-else
+if [[ $image != /* ]]; then
     cid=$("${podman[@]}" create --pull=never "$image")
 fi
 copy() {
     if [[ -n $cid ]]; then
         "${podman[@]}" cp "$cid:/usr/lib/$1" - | tar -xOf - >"$2"
     else
-        "${podman[@]}" run --rm --network=none "${target[@]}" cat "/usr/lib/$1" >"$2"
+        "${sudo_cmd[@]}" cat "$image/usr/lib/$1" >"$2"
     fi
     test -s "$2"
 }
 # shellcheck disable=SC2016
-kernel=$("${podman[@]}" run --rm --network=none --entrypoint /bin/sh "${target[@]}" \
-    -ec 'set -- /usr/lib/modules/*/vmlinuz; test "$#" = 1; echo "${1#/usr/lib/}"')
+if [[ -n $cid ]]; then
+    kernel=$("${podman[@]}" run --rm --pull=never --network=none --entrypoint /bin/sh "$image" \
+        -ec 'set -- /usr/lib/modules/*/vmlinuz; test "$#" = 1; echo "${1#/usr/lib/}"')
+else
+    kernel=$("${sudo_cmd[@]}" sh -ec \
+        'root=$1; set -- "$root"/usr/lib/modules/*/vmlinuz; test "$#" = 1 && test -s "$1"; echo "${1#"$root"/usr/lib/}"' \
+        _ "$image")
+fi
 mkdir -p esp/EFI/BOOT esp/loader/entries root/sys
 copy "$kernel" esp/vmlinuz
 copy mercury/secure-boot/shimx64.efi esp/EFI/BOOT/BOOTX64.EFI
