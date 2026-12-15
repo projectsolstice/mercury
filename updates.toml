@@ -79,7 +79,7 @@ group = "routine"
 
 ["desktop/niri.bst"]
 group = "core"
-note = "review: the oo7-portal patch still applies; smithay git crates re-pinned"
+note = "review: niri patches still apply; smithay git crates re-pinned"
 
 # Branch head: every update is unreleased code.
 ["hardware/usbmuxd.bst"]
