@@ -526,13 +526,17 @@ exit 0
             )
             podman.chmod(0o755)
 
+            just_bin = shutil.which("just")
+            if just_bin is None:
+                self.skipTest("just not installed")
+
             env = {
-                "PATH": f"{root}:/usr/bin:/bin",
+                "PATH": f"{root}:{os.environ.get('PATH', '/usr/bin:/bin')}",
                 "MERCURY_IMAGE_INFO": str(info),
                 "MOCK_DIGEST": digest,
             }
             res = subprocess.run(
-                ["just", "--justfile", str(justfile), "verify"],
+                [just_bin, "--justfile", str(justfile), "verify"],
                 env=env,
                 capture_output=True,
                 text=True,
@@ -548,7 +552,7 @@ exit 0
 
             env["MOCK_DIGEST"] = "sha256:not-a-valid-digest"
             bad = subprocess.run(
-                ["just", "--justfile", str(justfile), "verify"],
+                [just_bin, "--justfile", str(justfile), "verify"],
                 env=env,
                 capture_output=True,
                 text=True,
