@@ -70,6 +70,8 @@ mount -t squashfs -o ro,loop /run/initramfs/live/LiveOS/rootfs.squashfs /run/ini
 mount -t tmpfs -o mode=0755,size=50% tmpfs /run/initramfs/rw
 mkdir -p /run/initramfs/rw/upper /run/initramfs/rw/work
 mount -t overlay overlay -o lowerdir=/run/initramfs/ro,upperdir=/run/initramfs/rw/upper,workdir=/run/initramfs/rw/work /sysroot
+# Autologin belongs only in the live overlay. The embedded OCI stays pristine.
+printf '%s\\n' '[initial_session]' 'command = "/usr/bin/niri-session"' 'user = "live"' >> /sysroot/etc/greetd/config.toml
 """
 
 

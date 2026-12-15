@@ -1,9 +1,0 @@
-[Unit]
-Description=Watch for completed default Flatpak preinstalls
-ConditionUser=!@system
-
-[Path]
-PathChanged=/var/lib/mercury/flatpak-preinstall.stamp
-
-[Install]
-WantedBy=default.target

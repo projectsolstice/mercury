@@ -10,10 +10,10 @@ import subprocess
 import sys
 from pathlib import Path
 
+from mercury_accounts import DEFAULT_HOMED_DIR, DEFAULT_PASSWD, has_human_user
+
 DEFAULT_STATE_DIR = Path("/var/lib/mercury")
 DEFAULT_RUN_DIR = Path("/run/mercury")
-DEFAULT_HOMED_DIR = Path("/var/lib/systemd/home")
-DEFAULT_PASSWD = Path("/etc/passwd")
 DEFAULT_HANDOFF_FILE = Path("/etc/mercury/install-handoff.json")
 DEFAULT_TPM2_PCR_PUBLIC_KEY = Path("/usr/lib/systemd/tpm2-pcr-public-key.pem")
 DEFAULT_SECURE_BOOT_CERT = Path("/usr/lib/mercury/secure-boot/mercury-secure-boot.der")
@@ -22,22 +22,6 @@ SECURE_BOOT_HELPER = Path("/usr/libexec/mercury-secure-boot")
 
 class OobeFinishError(RuntimeError):
     pass
-
-
-def has_human_user(homed_dir: Path = DEFAULT_HOMED_DIR, passwd_path: Path = DEFAULT_PASSWD) -> bool:
-    if homed_dir.is_dir() and any(e.name.endswith(".identity") and e.is_file() for e in homed_dir.iterdir()):
-        return True
-    try:
-        lines = passwd_path.read_text(encoding="utf-8").splitlines()
-    except OSError:
-        return False
-    for line in lines:
-        parts = line.split(":")
-        if len(parts) >= 7 and parts[2].isdigit():
-            uid, shell = int(parts[2]), parts[6].strip()
-            if 1000 <= uid < 60000 and not shell.endswith(("/nologin", "/false")):
-                return True
-    return False
 
 
 def read_passphrase_fd(fd: int) -> bytes:

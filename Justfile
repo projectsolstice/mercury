@@ -240,7 +240,7 @@ lint:
     ukis=(/boot/EFI/Linux/*.efi)
     [[ ${#ukis[@]} -eq 1 && -s ${ukis[0]} ]] || fail "expected one UKI under /boot/EFI/Linux"
     for f in /usr/lib/modules/*/vmlinuz /usr/lib/modules/*/initramfs.img; do [[ ! -e $f ]] || fail "unsplit kernel file remains: $f"; done
-    [[ -f "$SD/system/mercury-zram.service" && -x /usr/libexec/mercury/zram-setup && -L "$SD/system/swap.target.wants/mercury-zram.service" ]] || fail "zram misconfigured"
+    [[ -x "$SD/system-generators/zram-generator" && -f "$SD/zram-generator.conf" ]] || fail "zram misconfigured"
     [[ ! -e "$SD/system-generators/zswap-generator" && ! -e /usr/lib/zswap-generator && ! -e /usr/lib/sysctl.d/50-zswap.conf ]] || fail "GNOME OS zswap still shipped"
     for u in systemd-oomd.service systemd-oomd.socket; do [[ -f "$SD/system/$u" ]] || fail "$u missing"; done
     [[ -x "$SD/systemd-oomd" && -L "$SD/system/multi-user.target.wants/systemd-oomd.service" && -L "$SD/system/sockets.target.wants/systemd-oomd.socket" ]] || fail "systemd-oomd not enabled"

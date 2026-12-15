@@ -1,4 +1,4 @@
-# Flatpaks installed by mercury-flatpak-preinstall.
+# Flatpak tracks these defaults and respects apps removed by the user.
 # Format: GKeyFile, one [Flatpak Preinstall <app-id>] section per app.
 
 # --- Browser

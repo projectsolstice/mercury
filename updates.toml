@@ -63,9 +63,6 @@ note = "review: core system component"
 group = "core"
 note = "review: core system component"
 
-["system/uutils-coreutils.bst"]
-group = "routine"
-
 ["boot/efibootmgr.bst"]
 group = "routine"
 

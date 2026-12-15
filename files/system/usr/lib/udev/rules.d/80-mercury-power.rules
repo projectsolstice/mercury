@@ -9,4 +9,4 @@ ACTION=="add", SUBSYSTEM=="i2c", TEST=="power/control", ATTR{power/control}="aut
 ACTION=="add", SUBSYSTEM=="scsi_host", KERNEL=="host*", TEST=="link_power_management_policy", ATTR{link_power_management_policy}="med_power_with_dipm"
 
 # Re-apply AC vs. battery tuning whenever external power changes.
-ACTION=="change", SUBSYSTEM=="power_supply", ENV{POWER_SUPPLY_TYPE}=="Mains", RUN+="/usr/libexec/mercury/power-tune"
+ACTION=="change", SUBSYSTEM=="power_supply", TEST=="online", RUN+="/usr/libexec/mercury/power-tune"

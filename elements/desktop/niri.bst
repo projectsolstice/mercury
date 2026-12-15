@@ -11,6 +11,9 @@ sources:
 - kind: patch
   path: patches/desktop/niri-portals-oo7-secret.patch
 
+- kind: patch
+  path: patches/desktop/niri-session-environment.patch
+
 # Generated from Cargo.lock @ v26.04 by scripts/generate_cargo_sources.py
 - kind: cargo2
   url: crates:crates

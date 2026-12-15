@@ -1,7 +1,6 @@
 Mercury Default Wallpaper — Provenance & Licensing
 
-The bundled space wallpapers under /usr/share/backgrounds/mercury/ are
-Public Domain U.S. government works.
+The three NASA photographs below are public domain U.S. government works.
 
 1. cosmic-cliffs.jpg
    Title: "Cosmic Cliffs" in the Carina Nebula (NGC 3324, JWST NIRCam)
@@ -15,3 +14,9 @@ Public Domain U.S. government works.
    License: Public Domain
    Source: https://science.nasa.gov/resource/apollo-8s-iconic-earthrise/
    File: https://assets.science.nasa.gov/content/dam/science/psd/solar/2023/09/a/as08-14-2383.jpg
+
+3. artemis-launch.jpg
+   Title: Artemis II Launch Trail from the ISS Cupola
+   Credit: NASA/Chris Williams
+   License: Public Domain
+   Source: https://www.flickr.com/photos/nasa2explore/55185418641

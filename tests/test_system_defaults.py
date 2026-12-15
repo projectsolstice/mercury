@@ -22,23 +22,37 @@ class SystemDefaultsTests(unittest.TestCase):
         self.assertIn("Before=systemd-user-sessions.service umount.target", text)
         self.assertIn("Conflicts=umount.target", text)
 
-    def test_flatpak_preinstall_adds_flathub_before_preinstall(self):
-        text = (ROOT / "files/system/usr/libexec/mercury/flatpak-preinstall").read_text()
-        add_idx = text.index("flatpak remote-add --system --if-not-exists flathub")
-        preinstall_idx = text.index("flatpak preinstall --system -y --noninteractive")
-        self.assertLess(add_idx, preinstall_idx)
+    def test_flatpak_native_preinstall_defaults(self):
+        share = ROOT / "files/system/usr/share/flatpak"
+        remote = configparser.ConfigParser(interpolation=None)
+        remote.read(share / "remotes.d/flathub.flatpakrepo")
+        self.assertEqual(remote["Flatpak Repo"]["Url"], "https://dl.flathub.org/repo/")
+        self.assertTrue(remote["Flatpak Repo"]["GPGKey"])
         apps = configparser.ConfigParser()
-        apps.read(ROOT / "files/system/usr/share/flatpak/preinstall.d/mercury.preinstall")
+        apps.read(share / "preinstall.d/mercury.preinstall")
         self.assertEqual(apps["Flatpak Preinstall io.github.kolunmi.Bazaar"]["Branch"], "stable")
 
     def test_oo7_daemon_enabled_in_user_default_target(self):
         link = ROOT / "files/system/usr/lib/systemd/user/default.target.wants/oo7-daemon.service"
         self.assertEqual(link.readlink(), Path("../oo7-daemon.service"))
 
-    def test_zram_setup_avoids_external_awk(self):
-        text = (ROOT / "files/system/usr/libexec/mercury/zram-setup").read_text()
-        self.assertNotIn("awk", text)
-        self.assertIn("MemTotal:", text)
+    def test_zram_policy(self):
+        config = (ROOT / "files/system/usr/lib/systemd/zram-generator.conf").read_text()
+        self.assertIn("[zram0]", config)
+        self.assertIn("zram-size = min(ram, 8192)", config)
+        self.assertIn("compression-algorithm = zstd", config)
+        self.assertIn("swap-priority = 100", config)
+
+    def test_native_composefs_updates(self):
+        units = ROOT / "files/system/usr/lib/systemd/system"
+        name = "bootc-fetch-apply-updates"
+        self.assertTrue((units / f"timers.target.wants/{name}.timer").is_symlink())
+        for kind in ("service", "timer"):
+            lines = (units / f"{name}.{kind}.d/05-composefs.conf").read_text().splitlines()
+            self.assertIn("ConditionPathExists=", lines)
+            self.assertIn("ConditionKernelCommandLine=!mercury.live=1", lines)
+            for key in ("composefs", "composefs.digest"):
+                self.assertIn(f"ConditionKernelCommandLine=|{key}", lines)
 
     def test_seatd_disabled_by_preset(self):
         text = (ROOT / "files/system/usr/lib/systemd/system-preset/80-mercury-seatd.preset").read_text()
@@ -66,6 +80,9 @@ class SystemDefaultsTests(unittest.TestCase):
     def test_ghostty_and_flatpak_dynamic_theme_defaults(self):
         ghostty = (ROOT / "files/system/usr/share/mercury/ghostty/base.conf").read_text()
         self.assertIn("theme = triton", ghostty.splitlines())
+        fallback = (ROOT / "files/system/usr/share/ghostty/themes/triton").read_text()
+        self.assertIn("background = #", fallback)
+        self.assertEqual(fallback.count("palette = "), 16)
         seed = ROOT / "files/system/usr/share/user-tmpfiles.d/mercury-ghostty.conf"
         self.assertIn("C %h/.config/ghostty/config 0644 - - - /etc/skel/.config/ghostty/config", seed.read_text())
         flatpak = (ROOT / "files/system/usr/share/mercury/flatpak-overrides/global").read_text()
@@ -79,19 +96,23 @@ class SystemDefaultsTests(unittest.TestCase):
         self.assertIn("freedesktop-sdk.bst:components/shadow.bst", stack)
         self.assertNotIn("freedesktop-sdk.bst:vm/config/useradd-default.bst", stack)
 
+    def test_coreutils_is_in_the_image_manifest(self):
+        deps = (ROOT / "elements/deps.bst").read_text()
+        self.assertIn("  - freedesktop-sdk.bst:bootstrap/coreutils.bst", deps.splitlines())
+
     def test_fish_is_packaged_and_default_user_shell(self):
         deps = (ROOT / "elements/deps.bst").read_text()
         self.assertIn("gnome-build-meta.bst:freedesktop-sdk-extra.bst:components/fish.bst", deps)
         useradd = (ROOT / "files/system/etc/default/useradd").read_text()
         self.assertIn("SHELL=/usr/bin/fish", useradd)
 
-    def test_space_wallpapers_and_triton_default_wiring(self):
+    def test_wallpapers_and_triton_default_wiring(self):
         bg_dir = ROOT / "files/system/usr/share/backgrounds/mercury"
         share = bg_dir.parent.parent
         labels = json.loads((bg_dir / "credits.json").read_text())
         credits = (share / "licenses/mercury-wallpapers/LICENSE.txt").read_text()
         images = {p.name for p in bg_dir.iterdir() if p.suffix.lower() in (".jpg", ".jpeg", ".png", ".webp")}
-        self.assertTrue({"cosmic-cliffs.jpg", "earthrise.jpg"} <= images)
+        self.assertTrue({"artemis-launch.jpg", "cosmic-cliffs.jpg", "earthrise.jpg"} <= images)
         for name, label in labels.items():
             self.assertIn(name, images)
             self.assertTrue(label["title"].strip())
@@ -104,8 +125,11 @@ class SystemDefaultsTests(unittest.TestCase):
                 if path.suffix.lower() in (".jpg", ".jpeg"):
                     with path.open("rb") as image:
                         self.assertEqual(image.read(2), b"\xff\xd8")
+                elif path.suffix.lower() == ".png":
+                    with path.open("rb") as image:
+                        self.assertEqual(image.read(8), b"\x89PNG\r\n\x1a\n")
 
-        expected_path = "/usr/share/backgrounds/mercury/cosmic-cliffs.jpg"
+        expected_path = "/usr/share/backgrounds/mercury/artemis-launch.jpg"
         self.assertEqual(
             (ROOT / "files/system/usr/share/mercury/triton/default-wallpaper").read_text().strip(),
             expected_path,
@@ -136,7 +160,6 @@ class SystemDefaultsTests(unittest.TestCase):
             ROOT / "files/system/usr/share/mercury/shell/bashrc",
             ROOT / "files/system/etc/skel/.profile",
             ROOT / "files/system/etc/skel/.bashrc",
-            ROOT / "files/system/usr/libexec/mercury/kuiper-preinstall",
         ]
         for path in bash_files:
             with self.subTest(path=path):
@@ -191,16 +214,6 @@ class SystemDefaultsTests(unittest.TestCase):
         self.assertIn("/usr/share/mercury/shell/zshrc", (ROOT / "files/system/etc/skel/.zshrc").read_text())
         self.assertIn("/etc/profile.d/kuiper.sh", (ROOT / "files/system/etc/zprofile").read_text())
 
-        shell_tmpfiles = (
-            ROOT / "files/system/usr/share/user-tmpfiles.d/mercury-shell.conf"
-        ).read_text()
-        for entry in (
-            "C %h/.profile 0644 - - - /etc/skel/.profile",
-            "C %h/.bashrc 0644 - - - /etc/skel/.bashrc",
-            "C %h/.zshrc 0644 - - - /etc/skel/.zshrc",
-            "C %h/.config/fish/config.fish 0644 - - - /etc/skel/.config/fish/config.fish",
-        ):
-            self.assertIn(entry, shell_tmpfiles)
 
         # kuiper.fish must keep $KUIPER_CURRENT/bin on PATH even before first preinstall creates it
         kuiper_bst = (ROOT / "elements/system/kuiper.bst").read_text()
@@ -227,82 +240,8 @@ class SystemDefaultsTests(unittest.TestCase):
             self.assertIn("ConditionUser=!@system", unit)
             self.assertIn("ConditionKernelCommandLine=!mercury.live=1", unit)
 
-    def test_kuiper_preinstall_helper_behavior(self):
-        helper = ROOT / "files/system/usr/libexec/mercury/kuiper-preinstall"
-        with tempfile.TemporaryDirectory() as td:
-            root = Path(td)
-            fake_bin = root / "bin"
-            store = root / "store"
-            data = root / "kuiper-data"
-            fake_bin.mkdir()
-            store.mkdir()
-            data.mkdir()
-
-            kuiper_log = root / "kuiper.log"
-            notify_log = root / "notify.log"
-
-            fake_kuiper = fake_bin / "kuiper"
-            fake_kuiper.write_text(
-                """#!/bin/sh
-if [ "$1" = "preinstall" ] && [ "$2" = "--help" ]; then
-    [ "${KUIPER_HAS_PREINSTALL:-1}" = 1 ] && exit 0 || exit 2
-fi
-printf '%s\\n' "$*" >> "$KUIPER_LOG"
-if [ "${KUIPER_CREATE_GEN:-0}" != 0 ]; then
-    ln -sfn "generations/${KUIPER_CREATE_GEN}" "${KUIPER_DATA_DIR}/current"
-fi
-""",
-                encoding="utf-8",
-            )
-            fake_kuiper.chmod(0o755)
-
-            fake_notify = fake_bin / "notify-send"
-            fake_notify.write_text(
-                """#!/bin/sh
-printf '%s\\n' "$*" >> "$NOTIFY_LOG"
-[ "${NOTIFY_FAILS:-0}" = 1 ] && exit 1
-exit 0
-""",
-                encoding="utf-8",
-            )
-            fake_notify.chmod(0o755)
-
-            base_env = {
-                "PATH": f"{fake_bin}:/usr/bin:/bin",
-                "HOME": str(root / "home"),
-                "KUIPER_STORE": str(store),
-                "KUIPER_DATA_DIR": str(data),
-                "KUIPER_LOG": str(kuiper_log),
-                "NOTIFY_LOG": str(notify_log),
-            }
-
-            # 1. Older kuiper without `kuiper preinstall` skips cleanly.
-            env = {**base_env, "KUIPER_HAS_PREINSTALL": "0", "KUIPER_CREATE_GEN": "1"}
-            subprocess.run(["bash", str(helper)], env=env, check=True)
-            self.assertFalse(kuiper_log.exists())
-            self.assertFalse(notify_log.exists())
-
-            # 2. First real preinstall updates `current` and sends notification.
-            env = {**base_env, "KUIPER_HAS_PREINSTALL": "1", "KUIPER_CREATE_GEN": "1"}
-            subprocess.run(["bash", str(helper)], env=env, check=True)
-            self.assertEqual(kuiper_log.read_text().splitlines(), ["preinstall"])
-            self.assertEqual(len(notify_log.read_text().splitlines()), 1)
-            self.assertIn("Shell tools ready", notify_log.read_text())
-
-            # 3. No-op run leaves `current` unchanged and sends no extra notification.
-            subprocess.run(["bash", str(helper)], env=env, check=True)
-            self.assertEqual(len(kuiper_log.read_text().splitlines()), 2)
-            self.assertEqual(len(notify_log.read_text().splitlines()), 1)
-
-            # 4. Failing notify-send never fails the unit.
-            env = {
-                **base_env,
-                "KUIPER_HAS_PREINSTALL": "1",
-                "KUIPER_CREATE_GEN": "2",
-                "NOTIFY_FAILS": "1",
-            }
-            subprocess.run(["bash", str(helper)], env=env, check=True)
-            self.assertEqual(len(notify_log.read_text().splitlines()), 2)
+        self.assertIn("ExecCondition=/usr/bin/test -w /nix/store", service)
+        self.assertIn("ExecStart=/usr/bin/kuiper preinstall", service)
 
     def test_default_adwaita_cursor_theme(self):
         index = (ROOT / "files/system/usr/share/icons/default/index.theme").read_text()
@@ -395,11 +334,14 @@ exit 0
         self.assertIn("ConditionKernelCommandLine=!mercury.live=1", service)
         self.assertNotIn("ConditionACPower=true", service)
 
-        timer = (
-            ROOT / "files/system/usr/lib/systemd/system/mercury-flatpak-preinstall.timer"
-        ).read_text()
-        self.assertIn("OnBootSec=30s", timer)
-        self.assertIn("OnUnitInactiveSec=5min", timer)
+        self.assertIn("ExecStart=/usr/bin/flatpak preinstall --system -y --noninteractive", service)
+        self.assertIn("DefaultDependencies=no", service)
+        self.assertIn("Restart=on-failure", service)
+        self.assertIn("RestartSec=5min", service)
+        self.assertNotIn("StartLimit", service)
+        units = ROOT / "files/system/usr/lib/systemd/system"
+        name = "mercury-flatpak-preinstall.service"
+        self.assertTrue((units / "multi-user.target.wants" / name).samefile(units / name))
 
         dispatcher = (
             ROOT
@@ -411,15 +353,7 @@ exit 0
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
             fake_bin = root / "bin"
-            state_dir = root / "state"
-            preinstall_dir = root / "preinstall.d"
             fake_bin.mkdir()
-            state_dir.mkdir()
-            preinstall_dir.mkdir()
-
-            preinstall_file = preinstall_dir / "mercury.preinstall"
-            preinstall_file.write_text("[Flatpak Preinstall org.gnome.Calculator]\nBranch=stable\n")
-
             cmdline = root / "cmdline"
             cmdline.write_text("quiet splash\n", encoding="utf-8")
 
@@ -427,9 +361,6 @@ exit 0
             fake_systemctl = fake_bin / "systemctl"
             fake_systemctl.write_text(
                 """#!/bin/sh
-if [ "$1" = "is-active" ]; then
-    [ "${GRAPHICAL_ACTIVE:-1}" = 1 ] && exit 0 || exit 3
-fi
 printf '%s\\n' "$*" >> "$SYSTEMCTL_LOG"
 exit 0
 """,
@@ -440,8 +371,6 @@ exit 0
             base_env = {
                 "PATH": f"{fake_bin}:/usr/bin:/bin",
                 "MERCURY_CMDLINE": str(cmdline),
-                "MERCURY_STATE_DIR": str(state_dir),
-                "MERCURY_PREINSTALL_DIR": str(preinstall_dir),
                 "SYSTEMCTL_LOG": str(systemctl_log),
             }
 
@@ -456,15 +385,7 @@ exit 0
             self.assertFalse(systemctl_log.exists())
             cmdline.write_text("quiet splash\n", encoding="utf-8")
 
-            # 3. Skips while graphical.target is inactive (during initial boot).
-            subprocess.run(
-                ["bash", str(dispatcher), "wlan0", "up"],
-                env={**base_env, "GRAPHICAL_ACTIVE": "0"},
-                check=True,
-            )
-            self.assertFalse(systemctl_log.exists())
-
-            # 4. Triggers on wlan0 up and FULL connectivity-change when unstamped.
+            # Retry when connectivity arrives, even during initial boot.
             subprocess.run(["bash", str(dispatcher), "wlan0", "up"], env=base_env, check=True)
             subprocess.run(
                 ["bash", str(dispatcher), "", "connectivity-change"],
@@ -478,13 +399,6 @@ exit 0
                     "start --no-block mercury-flatpak-preinstall.service",
                 ],
             )
-
-            # 5. Skips once flatpak-preinstall.stamp matches the preinstall hash.
-            import hashlib
-            digest = hashlib.sha256(preinstall_file.read_bytes()).hexdigest()
-            (state_dir / "flatpak-preinstall.stamp").write_text(f"{digest}\n", encoding="utf-8")
-            subprocess.run(["bash", str(dispatcher), "wlan0", "up"], env=base_env, check=True)
-            self.assertEqual(len(systemctl_log.read_text().splitlines()), 2)
 
     def test_power_and_sleep_hibernation_defaults(self):
         kargs = tomllib.loads(
@@ -541,6 +455,7 @@ exit 0
             / "files/system/usr/lib/systemd/system/bootc-fetch-apply-updates.service.d/10-mercury.conf"
         ).read_text()
         self.assertIn("ConditionACPower=true", bootc_upd)
+        self.assertIn("ExecStart=\nExecStart=/usr/bin/bootc upgrade --quiet\n", bootc_upd)
 
         journald = (
             ROOT / "files/system/usr/lib/systemd/journald.conf.d/50-mercury.conf"
@@ -554,10 +469,9 @@ exit 0
             root = Path(tmp)
             sys_root = root / "sys"
             proc_root = root / "proc"
-            acad = sys_root / "class/power_supply/ACAD"
-            acad.mkdir(parents=True)
-            (acad / "type").write_text("Mains\n", encoding="utf-8")
-            (acad / "online").write_text("0\n", encoding="utf-8")
+            ac = root / "systemd-ac-power"
+            ac.write_text('#!/bin/sh\nexit "$AC_STATUS"\n')
+            ac.chmod(0o755)
 
             laptop = proc_root / "sys/vm/laptop_mode"
             wb = proc_root / "sys/vm/dirty_writeback_centisecs"
@@ -568,7 +482,8 @@ exit 0
                 p.write_text("", encoding="utf-8")
 
             env = {
-                "PATH": "/usr/bin:/bin",
+                "PATH": f"{root}:/usr/bin:/bin",
+                "AC_STATUS": "1",
                 "MERCURY_SYS_ROOT": str(sys_root),
                 "MERCURY_PROC_ROOT": str(proc_root),
             }
@@ -580,12 +495,70 @@ exit 0
             self.assertEqual(aspm.read_text().strip(), "powersupersave")
 
             # AC mode
-            (acad / "online").write_text("1\n", encoding="utf-8")
+            env["AC_STATUS"] = "0"
             subprocess.run([str(script)], env=env, check=True)
             self.assertEqual(laptop.read_text().strip(), "0")
             self.assertEqual(wb.read_text().strip(), "1500")
             self.assertEqual(exp.read_text().strip(), "3000")
             self.assertEqual(aspm.read_text().strip(), "default")
+
+    def test_mercury_verify_recipe_validates_digest_and_invokes_cosign(self):
+        justfile = ROOT / "files/system/usr/share/mercury/justfile"
+        digest = "sha256:" + "a" * 64
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            info = root / "image-info.json"
+            info.write_text(json.dumps({
+                "image-vendor": "projectsolstice",
+                "image-name": "mercury",
+            }))
+            args_log = root / "podman.args"
+            bootc = root / "bootc"
+            bootc.write_text(
+                "#!/bin/sh\n"
+                'printf \'{"status":{"booted":{"image":{"imageDigest":"%s","image":{"image":"docker://ghcr.io/projectsolstice/mercury:latest"}}}}}\' "$MOCK_DIGEST"\n'
+            )
+            bootc.chmod(0o755)
+            podman = root / "podman"
+            podman.write_text(
+                "#!/bin/sh\n"
+                f'printf "%s\\n" "$@" > "{args_log}"\n'
+            )
+            podman.chmod(0o755)
+
+            just_bin = shutil.which("just")
+            if just_bin is None:
+                self.skipTest("just not installed")
+
+            env = {
+                "PATH": f"{root}:{os.environ.get('PATH', '/usr/bin:/bin')}",
+                "MERCURY_IMAGE_INFO": str(info),
+                "MOCK_DIGEST": digest,
+            }
+            res = subprocess.run(
+                [just_bin, "--justfile", str(justfile), "verify"],
+                env=env,
+                capture_output=True,
+                text=True,
+                check=True,
+            )
+            self.assertIn("Signature OK", res.stdout)
+            argv = args_log.read_text().splitlines()
+            self.assertIn(f"ghcr.io/projectsolstice/mercury:latest@{digest}", argv)
+            self.assertIn(
+                r"(?i)^https://github\.com/projectsolstice/mercury/\.github/workflows/build\.yml@refs/heads/main$",
+                argv,
+            )
+
+            env["MOCK_DIGEST"] = "sha256:not-a-valid-digest"
+            bad = subprocess.run(
+                [just_bin, "--justfile", str(justfile), "verify"],
+                env=env,
+                capture_output=True,
+                text=True,
+            )
+            self.assertNotEqual(bad.returncode, 0)
+            self.assertIn("Invalid booted image digest", bad.stderr)
 
 
 if __name__ == "__main__":

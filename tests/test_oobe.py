@@ -6,6 +6,8 @@ import importlib.machinery
 import importlib.util
 import json
 import subprocess
+import sys
+from unittest.mock import patch
 import tempfile
 import unittest
 import xml.etree.ElementTree as ET
@@ -22,7 +24,8 @@ def _load_script(name: str):
     spec = importlib.util.spec_from_loader(loader.name, loader)
     assert spec is not None
     mod = importlib.util.module_from_spec(spec)
-    loader.exec_module(mod)
+    with patch.object(sys, "path", [str(LIBEXEC), *sys.path]):
+        loader.exec_module(mod)
     return mod
 
 
@@ -62,25 +65,17 @@ class TestOobeState(unittest.TestCase):
         self.assertFalse((self.run_dir / "live-mode").exists())
         self.assertFalse((self.state_dir / "oobe-complete").exists())
 
-    def test_live_cmdline_sets_live_mode_and_autologin(self) -> None:
+    def test_live_cmdline_sets_live_mode_and_disables_lock(self) -> None:
         self.run_dir.mkdir(parents=True)
         (self.run_dir / "oobe-active").write_text("", encoding="utf-8")
         self.cmdline.write_text("mercury.live=1 quiet\n", encoding="utf-8")
-        greetd_conf = self.root / "etc/greetd/config.toml"
-        greetd_conf.parent.mkdir(parents=True)
-        greetd_conf.write_text('[terminal]\nvt = 1\n\n[default_session]\nuser = "greeter"\n', encoding="utf-8")
         live_home = self.root / "home/live"
 
-        self.assertEqual(self._mode(greetd_config=greetd_conf, live_home=live_home, create_live_user=False), "live")
+        self.assertEqual(self._mode(live_home=live_home, create_live_user=False), "live")
         live_marker = self.run_dir / "live-mode"
         self.assertEqual(live_marker.stat().st_mode & 0o777, 0o755)
         self.assertFalse((self.run_dir / "oobe-active").exists())
 
-        conf_text = greetd_conf.read_text(encoding="utf-8")
-        self.assertIn("[initial_session]", conf_text)
-        self.assertIn('user = "live"', conf_text)
-        oobe_state.setup_live_session(passwd_path=self.passwd, greetd_config=greetd_conf, live_home=live_home, create_user=False)
-        self.assertEqual(greetd_conf.read_text(encoding="utf-8").count("[initial_session]"), 1)
         self.assertEqual(json.loads((live_home / ".config/triton/config.json").read_text()), {"lock": {"auto_lock": False}})
 
     def test_oobe_disabled_or_existing_user_skips_oobe(self) -> None:
@@ -225,41 +220,11 @@ class TestGreetdAndFlatpakNotify(unittest.TestCase):
             self.assertEqual(proc.returncode, 0, proc.stderr)
             self.assertIn("triton-oobe-niri.kdl", (root / "niri.log").read_text())
 
-    def test_flatpak_notify_once_per_stamp(self) -> None:
-        with tempfile.TemporaryDirectory() as td:
-            root = Path(td)
-            state_dir, xdg_state, fake_bin = root / "state", root / "xdg-state", root / "bin"
-            for d in (state_dir, xdg_state, fake_bin):
-                d.mkdir()
-            notify_log = root / "notify.log"
-            ns = fake_bin / "notify-send"
-            ns.write_text('#!/bin/sh\n[ "${NOTIFY_SEND_FAILS:-0}" = 1 ] && exit 1\nprintf "%s\n" "$*" >> "$NOTIFY_LOG"\n')
-            ns.chmod(0o755)
-            env = {"PATH": f"{fake_bin}:/usr/bin:/bin", "MERCURY_STATE_DIR": str(state_dir),
-                   "XDG_STATE_HOME": str(xdg_state), "NOTIFY_LOG": str(notify_log), "HOME": str(root / "home")}
-            stamp, seen = state_dir / "flatpak-preinstall.stamp", xdg_state / "mercury/flatpak-preinstall-notified"
-            run = lambda: subprocess.run(["bash", str(LIBEXEC / "flatpak-notify")], env=env, capture_output=True, text=True)
-
-            self.assertEqual(run().returncode, 0)
-            self.assertFalse(notify_log.exists())
-            stamp.write_text("hash-one\n")
-            env["NOTIFY_SEND_FAILS"] = "1"
-            self.assertNotEqual(run().returncode, 0)
-            self.assertFalse(seen.exists())
-            env["NOTIFY_SEND_FAILS"] = "0"
-            self.assertEqual(run().returncode, 0)
-            self.assertEqual(seen.read_text(), "hash-one\n")
-            self.assertEqual(run().returncode, 0)
-            self.assertEqual(len(notify_log.read_text().splitlines()), 1)
-            stamp.write_text("hash-two\n")
-            self.assertEqual(run().returncode, 0)
-            self.assertEqual(len(notify_log.read_text().splitlines()), 2)
-
 
 class TestStaticConfigInvariants(unittest.TestCase):
     def test_shell_scripts_and_secure_boot_enroll_flags(self) -> None:
         sb = REPO_ROOT / "files/secure-boot/mercury-secure-boot"
-        for script in (LIBEXEC / "greetd-session", LIBEXEC / "flatpak-notify", sb):
+        for script in (LIBEXEC / "greetd-session", sb):
             subprocess.run(["bash", "-n", str(script)], check=True)
         proc = subprocess.run(["bash", str(sb), "enroll", "--definitely-unknown"], capture_output=True, text=True)
         self.assertNotEqual(proc.returncode, 0)

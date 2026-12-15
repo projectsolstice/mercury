@@ -8,7 +8,8 @@ ConditionPathIsDirectory=/usr/share/kuiper/preinstall.d
 
 [Service]
 Type=oneshot
-ExecStart=/usr/libexec/mercury/kuiper-preinstall
+ExecCondition=/usr/bin/test -w /nix/store
+ExecStart=/usr/bin/kuiper preinstall
 Nice=19
 IOSchedulingClass=idle
 CPUWeight=20
