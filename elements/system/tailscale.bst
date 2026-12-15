@@ -3,10 +3,10 @@ kind: manual
 
 sources:
 - kind: tar
-  url: tailscale_pkgs:tailscale_1.106.4_amd64.tgz
-  ref: b2ed0c7b6109669d690ceef57e9112a0fc24f45c5cafacdc2ae999a91d1050f1
+  url: tailscale_pkgs:tailscale_1.106.5_amd64.tgz
+  ref: 260dac5f494b7cac5f15afcf52231295e225d7d4200d3cee5af8ba53bc6ccf60
 - kind: remote
-  url: github-raw:tailscale/tailscale/v1.106.4/LICENSE
+  url: github-raw:tailscale/tailscale/v1.106.5/LICENSE
   ref: a7ca6186a7963a0a60740f6047760eecd7a0234e8c38bd7e1e0bbcb324bda45b
   filename: LICENSE
 
