@@ -112,7 +112,7 @@ class SystemDefaultsTests(unittest.TestCase):
         labels = json.loads((bg_dir / "credits.json").read_text())
         credits = (share / "licenses/mercury-wallpapers/LICENSE.txt").read_text()
         images = {p.name for p in bg_dir.iterdir() if p.suffix.lower() in (".jpg", ".jpeg", ".png", ".webp")}
-        self.assertTrue({"cosmic-cliffs.jpg", "earthrise.jpg"} <= images)
+        self.assertTrue({"artemis-launch.jpg", "cosmic-cliffs.jpg", "earthrise.jpg"} <= images)
         for name, label in labels.items():
             self.assertIn(name, images)
             self.assertTrue(label["title"].strip())
@@ -125,8 +125,11 @@ class SystemDefaultsTests(unittest.TestCase):
                 if path.suffix.lower() in (".jpg", ".jpeg"):
                     with path.open("rb") as image:
                         self.assertEqual(image.read(2), b"\xff\xd8")
+                elif path.suffix.lower() == ".png":
+                    with path.open("rb") as image:
+                        self.assertEqual(image.read(8), b"\x89PNG\r\n\x1a\n")
 
-        expected_path = "/usr/share/backgrounds/mercury/wave.png"
+        expected_path = "/usr/share/backgrounds/mercury/artemis-launch.jpg"
         self.assertEqual(
             (ROOT / "files/system/usr/share/mercury/triton/default-wallpaper").read_text().strip(),
             expected_path,
@@ -498,6 +501,60 @@ exit 0
             self.assertEqual(wb.read_text().strip(), "1500")
             self.assertEqual(exp.read_text().strip(), "3000")
             self.assertEqual(aspm.read_text().strip(), "default")
+
+    def test_mercury_verify_recipe_validates_digest_and_invokes_cosign(self):
+        justfile = ROOT / "files/system/usr/share/mercury/justfile"
+        digest = "sha256:" + "a" * 64
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            info = root / "image-info.json"
+            info.write_text(json.dumps({
+                "image-vendor": "projectsolstice",
+                "image-name": "mercury",
+            }))
+            args_log = root / "podman.args"
+            bootc = root / "bootc"
+            bootc.write_text(
+                "#!/bin/sh\n"
+                'printf \'{"status":{"booted":{"image":{"imageDigest":"%s","image":{"image":"docker://ghcr.io/projectsolstice/mercury:latest"}}}}}\' "$MOCK_DIGEST"\n'
+            )
+            bootc.chmod(0o755)
+            podman = root / "podman"
+            podman.write_text(
+                "#!/bin/sh\n"
+                f'printf "%s\\n" "$@" > "{args_log}"\n'
+            )
+            podman.chmod(0o755)
+
+            env = {
+                "PATH": f"{root}:/usr/bin:/bin",
+                "MERCURY_IMAGE_INFO": str(info),
+                "MOCK_DIGEST": digest,
+            }
+            res = subprocess.run(
+                ["just", "--justfile", str(justfile), "verify"],
+                env=env,
+                capture_output=True,
+                text=True,
+                check=True,
+            )
+            self.assertIn("Signature OK", res.stdout)
+            argv = args_log.read_text().splitlines()
+            self.assertIn(f"ghcr.io/projectsolstice/mercury:latest@{digest}", argv)
+            self.assertIn(
+                r"(?i)^https://github\.com/projectsolstice/mercury/\.github/workflows/build\.yml@refs/heads/main$",
+                argv,
+            )
+
+            env["MOCK_DIGEST"] = "sha256:not-a-valid-digest"
+            bad = subprocess.run(
+                ["just", "--justfile", str(justfile), "verify"],
+                env=env,
+                capture_output=True,
+                text=True,
+            )
+            self.assertNotEqual(bad.returncode, 0)
+            self.assertIn("Invalid booted image digest", bad.stderr)
 
 
 if __name__ == "__main__":

@@ -12,6 +12,7 @@ Before=shutdown.target
 
 [Service]
 Type=oneshot
+RemainAfterExit=yes
 ExecStart=/usr/bin/flatpak preinstall --system -y --noninteractive
 Restart=on-failure
 RestartSec=5min

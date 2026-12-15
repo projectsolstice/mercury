@@ -8,7 +8,7 @@ default:
 
 # Show image status, deployments, power profile, and lockdown state
 info:
-    cat /usr/share/mercury/image-info.json
+    cat /usr/share/mercury/image-info.json 2>/dev/null || true
     bootc status || true
     powerprofilesctl get 2>/dev/null || true
     echo "Lockdown: $(cat /sys/kernel/security/lockdown 2>/dev/null || echo unknown)"
@@ -40,6 +40,7 @@ rollback:
 verify:
     #!/usr/bin/python3
     import json
+    import os
     import re
     import subprocess
 
@@ -49,7 +50,7 @@ verify:
     if not re.fullmatch(r"sha256:[0-9a-f]{64}", digest):
         raise SystemExit("Invalid booted image digest")
     ref = image["image"]["image"].removeprefix("docker://").split("@")[0] + "@" + digest
-    with open("/usr/share/mercury/image-info.json") as f:
+    with open(os.environ.get("MERCURY_IMAGE_INFO", "/usr/share/mercury/image-info.json")) as f:
         info = json.load(f)
     repo = re.escape(info["image-vendor"] + "/" + info["image-name"])
     print("Verifying", ref, flush=True)
