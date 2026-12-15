@@ -26,8 +26,9 @@ config:
     # Trim GNOME core apps to the native set kept on the image
     core/meta-gnome-core-apps.bst: overrides/meta-gnome-core-apps.bst
 
-    # Override to track bootc ahead of gnome-build-meta upstream (gnome-50 is at v1.12.1)
-    # Remove when gnome-50 ships bootc >= v1.15.1 and files are identical
+    # Override to track bootc ahead of gnome-build-meta upstream (gnome-51 is at v1.16.6)
+    # and carry patches/bootc/blockdev-probe-missing-partition-types.patch.
+    # Drop once upstream bootc or fdsdk's lsblk fixes partition-type probing and GBM catches up.
     gnomeos-deps/bootc.bst: overrides/bootc.bst
 
     # Install dnsmasq under %{prefix}; see the element for the exit condition
