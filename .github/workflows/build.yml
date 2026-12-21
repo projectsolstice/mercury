@@ -289,7 +289,7 @@ jobs:
           OCI_IMAGE_REVISION: ${{ github.sha }}
           SCRATCH: ${{ steps.checkout-rootfs.outputs.scratch }}
           # renovate: datasource=pypi depName=virt-firmware
-          VIRT_FIRMWARE_VERSION: "26.12"
+          VIRT_FIRMWARE_VERSION: "26.12.1"
         run: |
           just cache-proxy stop
           sudo rm -rf "${HOME}/.cache/buildstream" "${RUNNER_TEMP}/cache-proxy" &
