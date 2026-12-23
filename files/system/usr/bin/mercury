@@ -53,7 +53,13 @@ def cmd_power() -> int:
     return 0
 
 
+def _require_tty(action: str) -> None:
+    if not sys.stdin.isatty():
+        raise SystemExit(f"error: mercury {action} requires an interactive terminal")
+
+
 def cmd_upgrade() -> int:
+    _require_tty("upgrade")
     res = subprocess.run(["sudo", "bootc", "upgrade"], check=False)
     if res.returncode != 0:
         return res.returncode
@@ -61,6 +67,7 @@ def cmd_upgrade() -> int:
 
 
 def cmd_rollback() -> int:
+    _require_tty("rollback")
     return subprocess.run(["sudo", "bootc", "rollback"], check=False).returncode
 
 

@@ -76,12 +76,13 @@ verification commands.
 ## Building
 
 ```bash
-just build                     # Build oci/mercury.bst and export to Podman
-just boot-test                 # Boot smoke test in an ephemeral VM
-just generate-bootable-image   # Install to bootable.raw (boot with: just boot-vm)
+mise run validate   # Static hygiene checks, unit tests, and full BST graph
+mise run build      # Build oci/mercury.bst and export to Podman
+mise run vm:test    # QEMU unencrypted + LUKS2 + Secure Boot + TPM2 test
+mise run vm:boot    # Boot an ISO or disk with serial console + SMBIOS root autologin
 ```
 
-Requires `podman`, `just`, and ~100 GB of disk space. See [AGENTS.md](AGENTS.md)
+Requires `podman`, `mise` (or `python3 -B -m tools.solstice_build`), and ~100 GB of disk space. See [AGENTS.md](AGENTS.md)
 for the workflow and [docs/build.md](docs/build.md) for details.
 
 ## Scope

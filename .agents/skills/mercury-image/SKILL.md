@@ -24,10 +24,10 @@ Use when changing OCI layers (`elements/oci/`), post-install integration, the Se
 
 ## Verification ladder
 
-1. `just validate` — tests + full BST graph
-2. `just lint` — `bootc container lint` on exported image
-3. `just install-test` — QEMU unencrypted + LUKS2 + Secure Boot + TPM2 verification
-4. `just boot-fast` — interactive ephemeral VM via `bcvk` + `virtiofsd`
+1. `mise run validate` — doctor + unit tests + full BST graph + base cache-key invariance
+2. `mise run lint` — `bootc container lint` on exported image
+3. `mise run vm:test` — QEMU unencrypted + LUKS2 + Secure Boot + TPM2 verification
+4. `mise run vm:boot` — interactive QEMU boot with serial console + SMBIOS root autologin
 5. Local OTA test — see [`references/local-ota.md`](references/local-ota.md)
 
 ## References

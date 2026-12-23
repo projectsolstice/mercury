@@ -262,13 +262,6 @@ jobs:
           python3 -B -m tools.solstice_build bst artifact checkout oci/mercury.bst --directory "/src/$scratch/bundle"
           wait "$pull_chunkah"
 
-      # Generate SPDX SBOM while ~/.cache/buildstream is still warm (before
-      # Pack wipes the CAS). Attestation runs after publish.
-      - name: Generate SBOM
-        if: env.SIGN == 'true'
-        continue-on-error: true
-        run: python3 -B -m tools.solstice_build sbom
-
       - name: Write PCR signing key
         if: env.SIGN == 'true'
         env:
@@ -277,9 +270,10 @@ jobs:
           umask 077
           printf '%s\n' "$MERCURY_PCR_SIGNING_KEY" > files/boot-keys/private/tpm2-pcr-private-key.pem
 
-      # Reclaim the CAS while Chunkah packs; wait before install-test allocates both 30 GiB disks.
-      # The Secure Boot and PCR signing keys stay staged through pack-checked-out so ukify can
-      # sign the UKI and PCR 11 policy, and are deleted immediately afterward (with an if: always() backstop below).
+      # Pack the checked-out rootfs while signing keys are present for ukify,
+      # remove all private keys immediately afterward, generate the SPDX SBOM
+      # while ~/.cache/buildstream is still warm (with zero private keys on
+      # disk), and then reclaim the CAS before install-test allocates both disks.
       - name: Pack, verify, and lint image
         timeout-minutes: 30
         env:
@@ -292,13 +286,16 @@ jobs:
           VIRT_FIRMWARE_VERSION: "26.12"
         run: |
           python3 -B -m tools.solstice_build cache-proxy stop
-          sudo rm -rf "${HOME}/.cache/buildstream" "${RUNNER_TEMP}/cache-proxy" &
-          cleanup=$!
           tooling_log="${RUNNER_TEMP}/vm-tooling.log"
           bash scripts/vm/setup-ci.sh >"$tooling_log" 2>&1 &
           tooling=$!
           python3 -B -m tools.solstice_build pack-checked-out "$SCRATCH"
           rm -f files/boot-keys/private/secure-boot.key files/boot-keys/private/tpm2-pcr-private-key.pem
+          if [ "${SIGN:-}" = "true" ]; then
+            python3 -B -m tools.solstice_build sbom || echo "::warning::SBOM generation failed; continuing publish"
+          fi
+          sudo rm -rf "${HOME}/.cache/buildstream" "${RUNNER_TEMP}/cache-proxy" &
+          cleanup=$!
           if ! wait "$tooling"; then
             echo "::error::VM tooling installation failed:"
             cat "$tooling_log" || true

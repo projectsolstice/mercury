@@ -35,10 +35,6 @@ on:
 
 permissions: {}
 
-concurrency:
-  group: mercury-update-sources-${{ github.event.client_payload.group || inputs.group || 'all' }}
-  cancel-in-progress: false
-
 jobs:
   plan:
     name: plan
@@ -80,6 +76,9 @@ jobs:
     if: needs.plan.outputs.groups != '[]'
     runs-on: ubuntu-26.04
     timeout-minutes: 120
+    concurrency:
+      group: mercury-update-sources-${{ matrix.group }}
+      cancel-in-progress: false
     permissions:
       contents: read
     strategy:

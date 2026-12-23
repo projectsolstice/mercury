@@ -2,37 +2,39 @@
 
 ## Requirements
 
-`podman` (rootful + rootless), `just`, `qemu`, `virtiofsd`, `bcvk`, ~100 GB disk, ~16 GB RAM.
+`podman` (rootful + rootless), `mise` (or `python3`), `qemu`, ~100 GB disk, ~16 GB RAM.
 
 ### CPU baseline
 
-Upstream caches (`gbm.gnome.org`, `cache.freedesktop-sdk.io`) publish baseline `x86_64` artifacts, so junctions pin `x86_64_v3: false`. Keep `gnome-build-meta.bst` near the `gnome-51` tip (`just update-sources --group junctions`) to preserve upstream cache hits.
+Upstream caches (`gbm.gnome.org`, `cache.freedesktop-sdk.io`) publish baseline `x86_64` artifacts, so junctions pin `x86_64_v3: false`. Keep `gnome-build-meta.bst` near the `gnome-51` tip (`mise run update -- --group junctions`) to preserve upstream cache hits.
 
 ## Dev Loop
 
 ```bash
-just validate        # tests + BST element graph check
-just build           # bst build oci/mercury.bst + export to podman
-just lint            # bootc, composefs, zram, and oomd checks
-just install-test    # QEMU unencrypted + LUKS2 + Secure Boot + TPM2 test
-just boot-fast       # interactive ephemeral bcvk VM
-just iso             # build offline UEFI live installer ISO
+mise run doctor      # static hygiene checks + unit tests
+mise run validate    # doctor + BST graph + base cache-key invariance
+mise run build       # bst build oci/mercury.bst + export to podman
+mise run lint        # bootc, composefs, zram, and oomd checks
+mise run vm:test     # QEMU unencrypted + LUKS2 + Secure Boot + TPM2 test
+mise run vm:boot     # boot ISO or disk with serial + SMBIOS root autologin
+mise run iso         # build offline UEFI live installer ISO
 ```
 
 Rust crate blocks: `python3 scripts/generate_cargo_sources.py path/to/Cargo.lock`.
 
 ## Updating Source Pins
 
-Every element with a network source must be registered in `updates.toml` (`group`, `follows`, or `pinned`; enforced by `just test`).
+Every element with a network source must be registered in `updates.toml` (`group`, `follows`, or `pinned`; enforced by `mise run doctor`).
 
 ```bash
-just update-sources --list
-just update-sources --group routine
-just update-sources --element system/kuiper.bst
+mise run update -- --list
+mise run update -- --group routine
+mise run update -- --element system/kuiper.bst
 ```
 
+- `solstice`: first-party `triton` and `kuiper` (daily, zero-cooldown auto-merge).
 - `routine`: apps, CLI tools, virt, input, diagnostics (auto-merges after 3-day cooldown on third-party updates).
-- `core`: kernel, boot chain, auth, niri/Triton/greetd (manual merge).
+- `core`: kernel, boot chain, auth, niri/greetd (manual merge).
 - `junctions`: `gnome-build-meta` + derived `freedesktop-sdk`, `buildstream-plugins-community`, and `alsa-utils` (manual merge).
 
 The updater rejects re-rolled tarballs, moved tags, and broken local patches, restoring failed elements automatically.

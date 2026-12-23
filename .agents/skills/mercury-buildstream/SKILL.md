@@ -5,15 +5,15 @@ description: BuildStream elements, native packaging (Rust, Go, Zig, C/Meson, bin
 
 # Mercury BuildStream & Packaging
 
-Mercury builds its bootc desktop image from source with BuildStream 2 (`just bst ...`). Never use `dnf`, `rpm-ostree`, COPRs, or Containerfile package installs.
+Mercury builds its bootc desktop image from source with BuildStream 2 (`mise run bst ...`). Never use `dnf`, `rpm-ostree`, COPRs, or Containerfile package installs.
 
 ## Process
 
-1. **Inspect the graph**: `just bst show --deps all <element>` (or `oci/mercury.bst`).
-2. **Reuse upstream first**: Before adding a custom `.bst`, check if `freedesktop-sdk.bst` or `gnome-build-meta.bst` already provides it. Check upstream cache hits with `just bst artifact show --deps none <element>`.
+1. **Inspect the graph**: `mise run bst -- show --deps all <element>` (or `oci/mercury.bst`).
+2. **Reuse upstream first**: Before adding a custom `.bst`, check if `freedesktop-sdk.bst` or `gnome-build-meta.bst` already provides it. Check upstream cache hits with `mise run bst -- artifact show --deps none <element>`.
 3. **Follow existing patterns**: Match the nearest element under `elements/{apps,auth,boot,desktop,hardware,kernel,overrides,system,virt}/`.
-4. **Register network sources**: Every element with a network source must have an entry in `updates.toml` (`group`, `follows`, or `pinned`) — `just test` enforces this. Prefer `git_repo` with a tag glob or `anitya`; only use a `[release]` table when BST cannot track it directly.
-5. **Validate**: Run `just validate` locally; build in CI.
+4. **Register network sources**: Every element with a network source must have an entry in `updates.toml` (`group`, `follows`, or `pinned`) — `mise run doctor` enforces this. Prefer `git_repo` with a tag glob or `anitya`; only use a `[release]` table when BST cannot track it directly.
+5. **Validate**: Run `mise run validate` locally; build in CI.
 
 ## Invariants
 
@@ -32,9 +32,9 @@ Mercury builds its bootc desktop image from source with BuildStream 2 (`just bst
 
 ## Removal hygiene
 
-1. Check reverse deps: `just bst show --deps all oci/mercury.bst | grep <element>`.
+1. Check reverse deps: `mise run bst -- show --deps all oci/mercury.bst | grep <element>`.
 2. Remove from `elements/deps.bst` (or `desktop/deps.bst` / `system/deps.bst`), `updates.toml`, static files in `files/`, and patches in `patches/`.
-3. Run `just validate`.
+3. Run `mise run validate`.
 
 ## References
 
