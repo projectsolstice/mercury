@@ -43,7 +43,7 @@ runs:
         REGISTRY_TOKEN: ${{ inputs.registry-token }}
         CACHE_SOURCE: https://github.com/${{ github.repository }}
         CACHE_PROXY_STORE: ${{ runner.temp }}/cache-proxy
-      run: just cache-proxy start
+      run: python3 -B -m tools.solstice_build cache-proxy start
 
     - name: Generate BST config
       uses: ./.github/actions/generate-bst-ci-config
@@ -81,7 +81,7 @@ runs:
       shell: bash
       env:
         CACHE_PROXY_LOG: logs/cache-proxy.log
-      run: just cache-proxy stop
+      run: python3 -B -m tools.solstice_build cache-proxy stop
 
     - name: Upload build logs
       if: always()

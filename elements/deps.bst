@@ -34,7 +34,6 @@ depends:
   # ── hardware ─────────────────────────────────────────────────────────
   - hardware/alsa-utils.bst
   - hardware/usbmuxd.bst
-  - hardware/ifuse.bst
   - hardware/lm-sensors.bst
   - hardware/ddcutil.bst
   - hardware/intel-media-driver.bst
@@ -44,7 +43,6 @@ depends:
 
   # ── virtualization and containers ────────────────────────────────────
   - virt/virtualization.bst
-  - virt/distrobox.bst
   - virt/nspawn.bst
   - freedesktop-sdk.bst:components/podman.bst
   - freedesktop-sdk.bst:components/skopeo.bst
@@ -54,7 +52,6 @@ depends:
   - apps/ghostty.bst
   - apps/ydotool.bst
   - apps/kanata.bst
-  - gnome-build-meta.bst:freedesktop-sdk-extra.bst:components/just.bst
   - gnome-build-meta.bst:freedesktop-sdk-extra.bst:components/wl-clipboard.bst
 
   # ── developer tools ──────────────────────────────────────────────────
@@ -62,6 +59,5 @@ depends:
   - freedesktop-sdk.bst:components/git-lfs.bst
 
   # ── diagnostics ──────────────────────────────────────────────────────
-  - diagnostics/powertop.bst
   - freedesktop-sdk.bst:components/bpf-maybe.bst
   - freedesktop-sdk.bst:components/dmidecode.bst

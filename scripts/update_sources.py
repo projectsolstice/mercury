@@ -152,13 +152,13 @@ def run(*args: str, capture: bool = False) -> str:
 
 
 def bst(*args: str) -> None:
-    run("just", "bst", "--no-interactive", "-o", "arch", "x86_64", *args)
+    run(sys.executable, "-B", "-m", "tools.solstice_build", "bst", "--no-interactive", "-o", "arch", "x86_64", *args)
 
 
 def track(*elements: str) -> None:
     if not elements:
         return
-    args = ["just", "bst", "--no-interactive", "-o", "arch", "x86_64", "--on-error", "continue", "source", "track", *elements]
+    args = [sys.executable, "-B", "-m", "tools.solstice_build", "bst", "--no-interactive", "-o", "arch", "x86_64", "--on-error", "continue", "source", "track", *elements]
     failed = set()
     with subprocess.Popen(args, cwd=ROOT, text=True, stdin=subprocess.DEVNULL,
                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT) as proc:

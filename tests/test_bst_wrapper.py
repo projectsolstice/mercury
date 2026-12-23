@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 
@@ -12,12 +13,11 @@ import unittest
 ROOT = Path(__file__).resolve().parents[1]
 
 
-@unittest.skipUnless(shutil.which("just"), "requires just")
 class BstWrapperTests(unittest.TestCase):
     def run_wrapper(self, **overrides):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            shutil.copy2(ROOT / "Justfile", root / "Justfile")
+            shutil.copy2(ROOT / "image.toml", root / "image.toml")
             podman = root / "podman"
             podman.write_text(
                 "#!/usr/bin/env python3\n"
@@ -29,14 +29,13 @@ class BstWrapperTests(unittest.TestCase):
                 key: value for key, value in os.environ.items()
                 if not key.startswith(("BST_", "BUILD_"))
             }
-            env.update(HOME=str(root), PATH=f"{root}:{env['PATH']}", **overrides)
+            env.update(HOME=str(root), PATH=f"{root}:{env['PATH']}", PYTHONPATH=str(ROOT), **overrides)
             result = subprocess.run(
-                ["just", "bst", "show", "oci/mercury.bst"],
-                cwd=root, env=env, capture_output=True, text=True,
+                [sys.executable, "-B", "-m", "tools.solstice_build", "bst", "show", "oci/mercury.bst"],
+                cwd=ROOT, env=env, capture_output=True, text=True,
                 check=True, timeout=15,
             )
             argv = json.loads(result.stdout)
-            # Only inspect the command passed to bst, not Podman's own options.
             return argv[argv.index("--") + 1:]
 
     def test_default_flags(self):

@@ -151,22 +151,11 @@ tag_pattern = '[0-9]+\.[0-9]+\.[0-9]+'
 link = "https://github.com/tailscale/tailscale/releases/tag/v{version}"
 urls = 2
 
-["virt/distrobox.bst"]
-group = "routine"
-
 ["virt/virtiofsd.bst"]
 group = "routine"
 
 ["hardware/lm-sensors.bst"]
 group = "routine"
-
-["hardware/ifuse.bst"]
-group = "routine"
-[ "hardware/ifuse.bst".release ]
-repo = "libimobiledevice/ifuse"
-pattern = 'download/(?P<version>[0-9.]+)/ifuse-[0-9.]+\.tar'
-replacement = "download/{tag}/ifuse-{version}.tar"
-tag_pattern = '[0-9]+\.[0-9]+\.[0-9]+'
 
 # Track glob 0.3.*: niri's libdisplay-info crate does not accept 0.4 yet.
 ["desktop/libdisplay-info-niri.bst"]
@@ -193,16 +182,6 @@ generator = "scripts/generate_ghostty_sources.py"
 
 ["apps/zig.bst"]
 follows = "apps/ghostty.bst"
-
-["diagnostics/libtracefs.bst"]
-group = "routine"
-
-["diagnostics/powertop.bst"]
-group = "routine"
-[ "diagnostics/powertop.bst".release ]
-repo = "fenrus75/powertop"
-pattern = 'tags/(?P<version>v[0-9.]+)\.tar\.gz'
-replacement = "tags/{tag}.tar.gz"
 
 # The font archive and its fontconfig, license, and audit files.
 ["fonts/nerd-fonts-symbols.bst"]

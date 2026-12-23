@@ -26,16 +26,11 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Install just
-        uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
-        with:
-          tool: just
-
       - name: Run tests and validate the element graph
-        run: just validate
+        run: python3 -B -m tools.solstice_build validate
 
       - name: Test cache proxy
-        run: just test-cache-proxy
+        run: python3 -B -m tools.solstice_build test-cache-proxy
 
       - name: Check for submodules
         run: |

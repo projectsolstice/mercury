@@ -1,0 +1,26 @@
+# Declarative image build configuration consumed by `tools/solstice_build`.
+# Keeping all image-specific names, targets, and container digests here allows
+# `tools/solstice_build` to be shared unchanged across Mercury, Jupiter, and
+# future Project Solstice bootc images.
+
+[image]
+name = "mercury"
+tag = "latest"
+vendor = "projectsolstice"
+registry = "ghcr.io/projectsolstice"
+target = "oci/mercury.bst"
+base_target = "oci/mercury-base.bst"
+stack_target = "oci/layers/mercury-stack.bst"
+cache_repo = "ghcr.io/projectsolstice/mercury-bst-cache"
+iso_label = "MERCURY_LIVE"
+sbom_namespace = "https://github.com/projectsolstice/mercury/sbom"
+sbom_organization = "Project Solstice"
+cosign_identity_regexp = "(?i)^https://github\\.com/projectsolstice/mercury/\\.github/workflows/build\\.yml@refs/heads/main$"
+
+[containers]
+bst2 = "registry.gitlab.com/freedesktop-sdk/infrastructure/freedesktop-sdk-docker-images/bst2:latest@sha256:1fd500d753dc87d74bfd53c10d6bd45be1ecfe078952db6c576f5534a44185db"
+chunkah = "quay.io/coreos/chunkah:v0.6.0@sha256:ff8b8b466a942ec6000445d4001fc661e2fc5a952ad9ee29b4de9ab09d1d1708"
+
+[vm]
+ram_mb = 8192
+cpus = 4

@@ -3,11 +3,11 @@
 set -euo pipefail
 read -ra targets <<< "${TARGETS:?}"
 if [[ ${PACKAGE_SLICE:-false} != true ]]; then
-    exec just bst build "${targets[@]}"
+    exec python3 -B -m tools.solstice_build bst build "${targets[@]}"
 fi
 
 # Walk the evaluated graph so conditionals and nested stacks work; skip stacks and upstream junctions.
-graph=$(just bst --no-colors show --deps run --format '%{kind} %{name}' "${targets[@]}")
+graph=$(python3 -B -m tools.solstice_build bst --no-colors show --deps run --format '%{kind} %{name}' "${targets[@]}")
 packages=()
 while read -r kind name; do
     [[ $kind == stack || $name == *:* ]] && continue
@@ -23,4 +23,4 @@ if (( ${#packages[@]} == 0 )); then
 fi
 # Uncached packages still pull their build dependencies on demand.
 printf 'Warming %d Mercury packages for %s\n' "${#packages[@]}" "$TARGETS"
-exec just bst build --deps none "${packages[@]}"
+exec python3 -B -m tools.solstice_build bst build --deps none "${packages[@]}"
