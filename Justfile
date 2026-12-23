@@ -127,10 +127,15 @@ update-sources *FLAGS:
     python3 scripts/update_sources.py "$@"
 
 [group('check')]
-[doc('Run the Python test suite')]
+[doc('Run static repo hygiene checks and the Python test suite')]
 test:
-    @for script in scripts/*.sh scripts/vm/*.sh; do bash -n "$script" || exit 1; done
-    python3 -B -m unittest discover -s tests -p 'test_*.py'
+    python3 -B scripts/mercury_dev.py doctor
+
+[group('maintain')]
+[doc('Run unified Mercury repo maintenance CLI (doctor, update, iso, export, vm-test, ...)')]
+[positional-arguments]
+dev *ARGS:
+    python3 -B scripts/mercury_dev.py "$@"
 
 [group('check')]
 [doc('Run tests and validate the full BuildStream graph')]

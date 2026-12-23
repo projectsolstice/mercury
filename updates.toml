@@ -136,10 +136,12 @@ group = "routine"
 ["system/tailscale.bst"]
 group = "routine"
 [ "system/tailscale.bst".release ]
-repo = "tailscale/tailscale"
+feed = "https://pkgs.tailscale.com/stable/"
+feed_pattern = 'tailscale_(?P<version>[0-9]+\.[0-9]+\.[0-9]+)_amd64\.tgz'
 pattern = '(?<=_|v)(?P<version>[0-9]+\.[0-9]+\.[0-9]+)(?=_amd64\.tgz|/LICENSE)'
 replacement = "{version}"
-tag_pattern = 'v[0-9]+\.[0-9]+\.[0-9]+'
+tag_pattern = '[0-9]+\.[0-9]+\.[0-9]+'
+link = "https://github.com/tailscale/tailscale/releases/tag/v{version}"
 urls = 2
 
 ["virt/distrobox.bst"]

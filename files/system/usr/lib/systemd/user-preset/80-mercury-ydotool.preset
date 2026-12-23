@@ -1,0 +1,2 @@
+# ydotool is opt-in; users enable it with `systemctl --user enable --now ydotool.service`.
+disable ydotool.service

@@ -2,23 +2,12 @@
 Description=Install Mercury's default Flatpaks
 Documentation=man:flatpak-preinstall(1)
 ConditionKernelCommandLine=!mercury.live=1
-# Keep the downloads out of multi-user.target's boot ordering.
-DefaultDependencies=no
-Requires=sysinit.target
 Wants=network-online.target
-After=sysinit.target basic.target network-online.target
-Conflicts=shutdown.target
-Before=shutdown.target
+After=network-online.target
 
 [Service]
 Type=oneshot
-RemainAfterExit=yes
 ExecStart=/usr/bin/flatpak preinstall --system -y --noninteractive
-Restart=on-failure
-RestartSec=5min
 Nice=19
 IOSchedulingClass=idle
 CPUWeight=20
-
-[Install]
-WantedBy=multi-user.target

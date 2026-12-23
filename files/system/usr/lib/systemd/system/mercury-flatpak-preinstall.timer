@@ -1,0 +1,13 @@
+# Thirty seconds after boot, then every 15 minutes so preinstall converges
+# automatically once network comes up (for example after OOBE Wi-Fi setup or a
+# transient disconnect). Once converged, `flatpak preinstall` exits cleanly.
+[Unit]
+Description=Install Mercury's default Flatpaks
+ConditionKernelCommandLine=!mercury.live=1
+
+[Timer]
+OnBootSec=30s
+OnUnitInactiveSec=15min
+
+[Install]
+WantedBy=timers.target

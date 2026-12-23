@@ -32,9 +32,13 @@ class SystemDefaultsTests(unittest.TestCase):
         apps.read(share / "preinstall.d/mercury.preinstall")
         self.assertEqual(apps["Flatpak Preinstall io.github.kolunmi.Bazaar"]["Branch"], "stable")
 
-    def test_oo7_daemon_enabled_in_user_default_target(self):
+    def test_oo7_daemon_enabled_and_skips_system_users(self):
         link = ROOT / "files/system/usr/lib/systemd/user/default.target.wants/oo7-daemon.service"
         self.assertEqual(link.readlink(), Path("../oo7-daemon.service"))
+        dropin = (
+            ROOT / "files/system/usr/lib/systemd/user/oo7-daemon.service.d/10-mercury.conf"
+        ).read_text()
+        self.assertIn("ConditionUser=!@system", dropin.splitlines())
 
     def test_zram_policy(self):
         config = (ROOT / "files/system/usr/lib/systemd/zram-generator.conf").read_text()
@@ -58,10 +62,14 @@ class SystemDefaultsTests(unittest.TestCase):
         text = (ROOT / "files/system/usr/lib/systemd/system-preset/80-mercury-seatd.preset").read_text()
         self.assertEqual(text.strip(), "disable seatd.service")
 
-    def test_ydotool_udev_rule_runs_before_73_seat_late(self):
+    def test_ydotool_udev_rule_runs_before_73_seat_late_and_disabled_by_preset(self):
         text = (ROOT / "elements/apps/ydotool.bst").read_text()
         self.assertIn("70-ydotool.rules", text)
         self.assertNotIn("80-ydotool.rules", text)
+        preset = (
+            ROOT / "files/system/usr/lib/systemd/user-preset/80-mercury-ydotool.preset"
+        ).read_text()
+        self.assertIn("disable ydotool.service", preset.splitlines())
 
     def test_adwaita_fonts_and_nerd_fonts_fallback(self):
         desktop_deps = (ROOT / "elements/desktop/deps.bst").read_text()
@@ -80,13 +88,12 @@ class SystemDefaultsTests(unittest.TestCase):
     def test_ghostty_and_flatpak_dynamic_theme_defaults(self):
         ghostty = (ROOT / "files/system/usr/share/mercury/ghostty/base.conf").read_text()
         self.assertIn("theme = triton", ghostty.splitlines())
-        fallback = (ROOT / "files/system/usr/share/ghostty/themes/triton").read_text()
-        self.assertIn("background = #", fallback)
-        self.assertEqual(fallback.count("palette = "), 16)
-        seed = ROOT / "files/system/usr/share/user-tmpfiles.d/mercury-ghostty.conf"
-        self.assertIn("C %h/.config/ghostty/config 0644 - - - /etc/skel/.config/ghostty/config", seed.read_text())
+        self.assertFalse((ROOT / "files/system/usr/share/ghostty/themes/triton").exists())
+        self.assertFalse((ROOT / "files/system/usr/share/user-tmpfiles.d/mercury-ghostty.conf").exists())
         flatpak = (ROOT / "files/system/usr/share/mercury/flatpak-overrides/global").read_text()
         self.assertIn("xdg-config/kdeglobals:ro", flatpak)
+        self.assertIn("xdg-config/gtk-3.0:ro", flatpak)
+        self.assertIn("xdg-config/gtk-4.0:ro", flatpak)
 
     def test_etc_shells_includes_usr_bin_bash_and_fish(self):
         stack = (ROOT / "elements/oci/layers/mercury-stack.bst").read_text()
@@ -131,19 +138,16 @@ class SystemDefaultsTests(unittest.TestCase):
 
         expected_path = "/usr/share/backgrounds/mercury/artemis-launch.jpg"
         self.assertEqual(
-            (ROOT / "files/system/usr/share/mercury/triton/default-wallpaper").read_text().strip(),
+            (ROOT / "files/system/usr/share/triton/default-wallpaper").read_text().strip(),
             expected_path,
         )
         overlay = (ROOT / "elements/system/overlay.bst").read_text()
-        self.assertIn("/usr/share/mercury/triton/default-wallpaper", overlay)
-        self.assertIn("/etc/skel/.local/state/triton/wallpaper", overlay)
+        self.assertIn("/usr/share/triton/default-wallpaper", overlay)
+        self.assertNotIn("/etc/skel/.local/state/triton/wallpaper", overlay)
         self.assertIn("L /var/lib/triton-greeter/wallpaper - - - - %s", overlay)
-
-        user_tmpfiles = (
-            ROOT / "files/system/usr/share/user-tmpfiles.d/mercury-wallpaper.conf"
-        ).read_text()
-        self.assertIn("C %S/triton/wallpaper", user_tmpfiles)
-        self.assertIn("/usr/share/mercury/triton/default-wallpaper", user_tmpfiles)
+        self.assertFalse(
+            (ROOT / "files/system/usr/share/user-tmpfiles.d/mercury-wallpaper.conf").exists()
+        )
 
     def test_podman_skips_system_users(self):
         units = ROOT / "files/system/usr/lib/systemd/user"
@@ -243,15 +247,16 @@ class SystemDefaultsTests(unittest.TestCase):
         self.assertIn("ExecCondition=/usr/bin/test -w /nix/store", service)
         self.assertIn("ExecStart=/usr/bin/kuiper preinstall", service)
 
-    def test_default_adwaita_cursor_theme(self):
+    def test_default_adwaita_cursor_theme_and_triton_owns_gtk(self):
         index = (ROOT / "files/system/usr/share/icons/default/index.theme").read_text()
         self.assertIn("Inherits=Adwaita", index)
-        gtk3 = (ROOT / "files/system/etc/gtk-3.0/settings.ini").read_text()
-        self.assertIn("gtk-cursor-theme-name=Adwaita", gtk3)
+        self.assertFalse((ROOT / "files/system/etc/gtk-3.0/settings.ini").exists())
         gschema = (
             ROOT / "files/system/usr/share/glib-2.0/schemas/zz0-mercury-theme.gschema.override"
         ).read_text()
         self.assertIn("cursor-theme='Adwaita'", gschema)
+        desktop_deps = (ROOT / "elements/desktop/deps.bst").read_text()
+        self.assertNotIn("gnome-control-center.bst", desktop_deps)
 
     def test_plymouth_silent_boot_wiring(self):
         kargs_cfg = tomllib.loads(
@@ -327,78 +332,34 @@ class SystemDefaultsTests(unittest.TestCase):
         ).read_text()
         self.assertIn("[Flatpak Preinstall org.gnome.Decibels]", preinstall)
 
-    def test_flatpak_preinstall_units_and_dispatcher(self):
-        service = (
-            ROOT / "files/system/usr/lib/systemd/system/mercury-flatpak-preinstall.service"
-        ).read_text()
-        self.assertIn("ConditionKernelCommandLine=!mercury.live=1", service)
-        self.assertNotIn("ConditionACPower=true", service)
-
-        self.assertIn("ExecStart=/usr/bin/flatpak preinstall --system -y --noninteractive", service)
-        self.assertIn("DefaultDependencies=no", service)
-        self.assertIn("Restart=on-failure", service)
-        self.assertIn("RestartSec=5min", service)
-        self.assertNotIn("StartLimit", service)
+    def test_flatpak_preinstall_uses_systemd_timer_without_dispatcher_glue(self):
         units = ROOT / "files/system/usr/lib/systemd/system"
-        name = "mercury-flatpak-preinstall.service"
-        self.assertTrue((units / "multi-user.target.wants" / name).samefile(units / name))
+        service = (units / "mercury-flatpak-preinstall.service").read_text()
+        timer = (units / "mercury-flatpak-preinstall.timer").read_text()
 
-        dispatcher = (
-            ROOT
-            / "files/system/usr/lib/NetworkManager/dispatcher.d/90-mercury-flatpak-preinstall"
+        self.assertIn("ConditionKernelCommandLine=!mercury.live=1", service)
+        self.assertIn("ConditionKernelCommandLine=!mercury.live=1", timer)
+        self.assertNotIn("ConditionACPower=true", service)
+        self.assertIn("ExecStart=/usr/bin/flatpak preinstall --system -y --noninteractive", service)
+        self.assertIn("Type=oneshot", service)
+        self.assertNotIn("Restart=", service)
+        self.assertIn("OnBootSec=30s", timer)
+        self.assertIn("OnUnitInactiveSec=15min", timer)
+
+        self.assertTrue(
+            (units / "timers.target.wants/mercury-flatpak-preinstall.timer").samefile(
+                units / "mercury-flatpak-preinstall.timer"
+            )
         )
-        self.assertTrue(os.access(dispatcher, os.X_OK))
-        subprocess.run(["bash", "-n", str(dispatcher)], check=True)
-
-        with tempfile.TemporaryDirectory() as td:
-            root = Path(td)
-            fake_bin = root / "bin"
-            fake_bin.mkdir()
-            cmdline = root / "cmdline"
-            cmdline.write_text("quiet splash\n", encoding="utf-8")
-
-            systemctl_log = root / "systemctl.log"
-            fake_systemctl = fake_bin / "systemctl"
-            fake_systemctl.write_text(
-                """#!/bin/sh
-printf '%s\\n' "$*" >> "$SYSTEMCTL_LOG"
-exit 0
-""",
-                encoding="utf-8",
-            )
-            fake_systemctl.chmod(0o755)
-
-            base_env = {
-                "PATH": f"{fake_bin}:/usr/bin:/bin",
-                "MERCURY_CMDLINE": str(cmdline),
-                "SYSTEMCTL_LOG": str(systemctl_log),
-            }
-
-            # 1. Skips loopback and virtual bridge interfaces.
-            for iface in ("lo", "virbr0"):
-                subprocess.run(["bash", str(dispatcher), iface, "up"], env=base_env, check=True)
-            self.assertFalse(systemctl_log.exists())
-
-            # 2. Skips on live ISO.
-            cmdline.write_text("mercury.live=1 quiet splash\n", encoding="utf-8")
-            subprocess.run(["bash", str(dispatcher), "wlan0", "up"], env=base_env, check=True)
-            self.assertFalse(systemctl_log.exists())
-            cmdline.write_text("quiet splash\n", encoding="utf-8")
-
-            # Retry when connectivity arrives, even during initial boot.
-            subprocess.run(["bash", str(dispatcher), "wlan0", "up"], env=base_env, check=True)
-            subprocess.run(
-                ["bash", str(dispatcher), "", "connectivity-change"],
-                env={**base_env, "CONNECTIVITY_STATE": "FULL"},
-                check=True,
-            )
-            self.assertEqual(
-                systemctl_log.read_text().splitlines(),
-                [
-                    "start --no-block mercury-flatpak-preinstall.service",
-                    "start --no-block mercury-flatpak-preinstall.service",
-                ],
-            )
+        self.assertFalse(
+            (units / "multi-user.target.wants/mercury-flatpak-preinstall.service").exists()
+        )
+        self.assertFalse(
+            (
+                ROOT
+                / "files/system/usr/lib/NetworkManager/dispatcher.d/90-mercury-flatpak-preinstall"
+            ).exists()
+        )
 
     def test_power_and_sleep_hibernation_defaults(self):
         kargs = tomllib.loads(

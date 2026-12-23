@@ -14,7 +14,7 @@ variables:
 environment:
   IMAGE_NAME: "%{os-release-repo}"
   IMAGE_VENDOR: "projectsolstice"
-  IMAGE_REF: "ostree-image-signed:docker://ghcr.io/projectsolstice/%{os-release-repo}"
+  IMAGE_REF: "ghcr.io/projectsolstice/%{os-release-repo}"
   IMAGE_FLAVOR: "main"
   # image-info.json only: the image is published under :latest and a dated
   # tag with one digest, so the tag is not known at build time. os-release
