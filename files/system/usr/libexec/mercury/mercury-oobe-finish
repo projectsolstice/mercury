@@ -33,7 +33,19 @@ def read_passphrase_fd(fd: int) -> bytes:
 
 
 def find_luks_devices(runner=subprocess.run) -> list[str]:
-    proc = runner(["lsblk", "-nrpo", "PATH,FSTYPE"], check=True, capture_output=True, text=True)
+    """Return ONLY the backing crypto_LUKS device(s) for the booted root filesystem."""
+    root_src = ""
+    for target in ("/sysroot", "/"):
+        proc = runner(["findmnt", "-nr", "-o", "SOURCE", target], check=False, capture_output=True, text=True)
+        src = (proc.stdout or "").strip().splitlines()
+        if proc.returncode == 0 and src:
+            candidate = src[0].split("[", 1)[0]
+            if candidate.startswith("/dev/"):
+                root_src = candidate
+                break
+    if not root_src:
+        return []
+    proc = runner(["lsblk", "-nsrpo", "PATH,FSTYPE", root_src], check=True, capture_output=True, text=True)
     return [p[0] for line in proc.stdout.splitlines() if len(p := line.split()) >= 2 and p[1] == "crypto_LUKS"]
 
 
@@ -164,20 +176,14 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--enroll-tpm2", action="store_true")
     parser.add_argument("--tpm2-pcrs", default="7")
-    parser.add_argument("--tpm2-public-key", type=Path, default=DEFAULT_TPM2_PCR_PUBLIC_KEY)
     parser.add_argument("--passphrase-fd", type=int, default=None)
     parser.add_argument("--enroll-secure-boot", action="store_true")
     parser.add_argument("--json", action="store_true", dest="as_json")
-    parser.add_argument("--state-dir", type=Path, default=DEFAULT_STATE_DIR)
-    parser.add_argument("--run-dir", type=Path, default=DEFAULT_RUN_DIR)
-    parser.add_argument("--homed-dir", type=Path, default=DEFAULT_HOMED_DIR)
-    parser.add_argument("--passwd", type=Path, default=DEFAULT_PASSWD)
     args = parser.parse_args(argv)
     try:
         passphrase = read_passphrase_fd(args.passphrase_fd) if args.passphrase_fd is not None else None
         result = finish_oobe(
-            state_dir=args.state_dir, run_dir=args.run_dir, homed_dir=args.homed_dir, passwd_path=args.passwd,
-            enroll_tpm=args.enroll_tpm2, tpm_pcrs=args.tpm2_pcrs, tpm_pcr_public_key=args.tpm2_public_key,
+            enroll_tpm=args.enroll_tpm2, tpm_pcrs=args.tpm2_pcrs,
             passphrase=passphrase, enroll_sb=args.enroll_secure_boot,
         )
     except (OobeFinishError, subprocess.CalledProcessError, OSError) as exc:

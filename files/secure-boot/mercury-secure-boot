@@ -102,7 +102,17 @@ key_pending()  { [[ -n $(mokutil --list-new 2>/dev/null || true) ]]; }
 sb_enabled()   { [[ $(mokutil --sb-state 2>&1 || true) == *"SecureBoot enabled"* ]]; }
 
 luks_volumes() {
-    lsblk -nrpo PATH,FSTYPE | while read -r dev fstype; do
+    local root_src="" target src
+    for target in /sysroot /; do
+        src="$(findmnt -nr -o SOURCE "$target" 2>/dev/null | head -n1 || true)"
+        src="${src%%\[*}"
+        if [[ "$src" == /dev/* ]]; then
+            root_src="$src"
+            break
+        fi
+    done
+    [ -n "$root_src" ] || return 0
+    lsblk -nsrpo PATH,FSTYPE "$root_src" | while read -r dev fstype; do
         [ "$fstype" = crypto_LUKS ] && echo "$dev"
     done
 }

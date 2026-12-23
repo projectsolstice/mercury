@@ -123,8 +123,14 @@ class PublishTests(unittest.TestCase):
         with self.assertRaises(SystemExit):
             self.publish({"group": "routine", "updates": [update("a.bst")], "failures": []})
 
-    def test_no_updates_closes_the_open_pr(self):
+    def test_no_updates_closes_the_open_pr_only_when_clean(self):
         self.open_pr = "7"
+        self.publish({"group": "routine", "updates": [], "failures": [{"element": "a.bst", "error": "404"}]})
+        self.assertFalse(any(c[:2] == ("pr", "close") for c in self.gh_calls))
+
+        self.publish({"group": "routine", "updates": [], "deferred": [{"element": "a.bst"}], "failures": []})
+        self.assertFalse(any(c[:2] == ("pr", "close") for c in self.gh_calls))
+
         self.publish({"group": "routine", "updates": [], "failures": []})
         self.assertIn(("pr", "close", "7"), [c[:3] for c in self.gh_calls])
 

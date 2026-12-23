@@ -26,7 +26,7 @@ on:
         required: false
         default: 'all'
         type: choice
-        options: [all, routine, core, junctions]
+        options: [all, solstice, routine, core, junctions]
       ignore_cooldown:
         description: 'Bypass release cooldown (manual run)'
         required: false
@@ -36,7 +36,7 @@ on:
 permissions: {}
 
 concurrency:
-  group: mercury-update-sources
+  group: mercury-update-sources-${{ github.event.client_payload.group || inputs.group || 'all' }}
   cancel-in-progress: false
 
 jobs:
@@ -54,19 +54,19 @@ jobs:
           INPUT_GROUP: ${{ github.event.client_payload.group || inputs.group || 'all' }}
         run: |
           set -euo pipefail
-          # Routine updates run daily; core and junctions run Mon & Thu UTC on
-          # schedule (always runnable on-demand via dispatch).
-          ALL='["routine", "core", "junctions"]'
+          # Solstice and routine updates run daily; core and junctions run Mon &
+          # Thu UTC on schedule (always runnable on-demand via dispatch).
+          ALL='["solstice", "routine", "core", "junctions"]'
           if [ "$EVENT_NAME" = schedule ]; then
             dow=$(date -u +%u)
             if [ "$dow" = 1 ] || [ "$dow" = 4 ]; then
               groups="$ALL"
             else
-              groups='["routine"]'
+              groups='["solstice", "routine"]'
             fi
           elif [ "$INPUT_GROUP" = all ]; then
             groups="$ALL"
-          elif printf '%s\n' routine core junctions | grep -Fxq "$INPUT_GROUP"; then
+          elif printf '%s\n' solstice routine core junctions | grep -Fxq "$INPUT_GROUP"; then
             groups="[\"$INPUT_GROUP\"]"
           else
             echo "::error::Unknown group: $INPUT_GROUP"
@@ -87,30 +87,11 @@ jobs:
       matrix:
         group: ${{ fromJSON(needs.plan.outputs.groups) }}
     steps:
-      - name: Create App token
-        id: app
-        if: vars.UPDATES_APP_CLIENT_ID != ''
-        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
-        with:
-          client-id: ${{ vars.UPDATES_APP_CLIENT_ID }}
-          private-key: ${{ secrets.UPDATES_APP_PRIVATE_KEY }}
-          permission-contents: write
-          permission-pull-requests: write
-          permission-issues: write
-
-      - name: Require updates App
-        if: steps.app.outcome != 'success'
-        run: |
-          echo "::error::UPDATES_APP_CLIENT_ID / UPDATES_APP_PRIVATE_KEY must be configured."
-          exit 1
-
       - name: Checkout
-        # update_pr.py pushes the branch with these credentials; the job
-        # uploads no artifacts.
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 # zizmor: ignore[artipacked]
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
-          token: ${{ steps.app.outputs.token }}
+          persist-credentials: false
 
       - name: Install just
         uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
@@ -141,6 +122,25 @@ jobs:
             --report "$RUNNER_TEMP/report.json" || status=$?
           echo "status=$status" >> "$GITHUB_OUTPUT"
 
+      # Mint the write-capable App token only right before publishing the PR,
+      # keeping the tracking phase strictly read-only.
+      - name: Create App token
+        id: app
+        if: vars.UPDATES_APP_CLIENT_ID != ''
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ vars.UPDATES_APP_CLIENT_ID }}
+          private-key: ${{ secrets.UPDATES_APP_PRIVATE_KEY }}
+          permission-contents: write
+          permission-pull-requests: write
+          permission-issues: write
+
+      - name: Require updates App
+        if: steps.app.outcome != 'success'
+        run: |
+          echo "::error::UPDATES_APP_CLIENT_ID / UPDATES_APP_PRIVATE_KEY must be configured."
+          exit 1
+
       - name: Open or update PR
         env:
           GH_TOKEN: ${{ steps.app.outputs.token }}
@@ -149,6 +149,8 @@ jobs:
           if [ ! -f "$RUNNER_TEMP/report.json" ]; then
             echo "::error::The updater wrote no report"; exit 1
           fi
+          git remote set-url origin "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+          trap 'git remote set-url origin "https://github.com/${GITHUB_REPOSITORY}.git"' EXIT
           python3 -m scripts.update_pr --report "$RUNNER_TEMP/report.json" --run-url "$RUN_URL"
 
       - name: Report failed updates
