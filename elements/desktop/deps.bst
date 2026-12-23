@@ -32,8 +32,5 @@ depends:
 - gnome-build-meta.bst:gnomeos-deps/oo7-cli.bst
 - gnome-build-meta.bst:sdk/gcr.bst
 
-# GlobalShortcutsProvider for niri global shortcuts
-- gnome-build-meta.bst:core/gnome-control-center.bst
-
 # Core native desktop apps (Files/Nautilus + GVfs, Disks, Disk Usage Analyzer, Text Editor)
 - overrides/meta-gnome-core-apps.bst
