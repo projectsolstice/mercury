@@ -2,6 +2,9 @@
 # CI invokes `python3 -B -m tools.solstice_build <cmd>` directly so local and
 # CI run the exact same stdlib Python code without extra runner setup.
 
+[env]
+PYTHONDONTWRITEBYTECODE = "1"
+
 [tasks.doctor]
 description = "Run static repo hygiene checks and unit tests"
 run = "python3 -B -m tools.solstice_build doctor"

@@ -89,7 +89,13 @@ class TestOobeState(unittest.TestCase):
 
         self.homed_dir.mkdir(parents=True)
         (self.homed_dir / "sid.identity").write_text("{}", encoding="utf-8")
-        self.assertEqual(self._mode(), "greeter")
+        handoff = self.root / "install-handoff.json"
+        handoff.write_text('{"installed_from_live": true}\n', encoding="utf-8")
+        self.assertEqual(self._mode(handoff_file=handoff), "oobe")
+        self.assertFalse((self.state_dir / "oobe-complete").exists())
+
+        handoff.unlink()
+        self.assertEqual(self._mode(handoff_file=handoff), "greeter")
         self.assertTrue((self.state_dir / "oobe-complete").is_file())
 
 
@@ -165,6 +171,7 @@ class TestOobeFinish(unittest.TestCase):
                            tpm_pcr_public_key=fake_pcr_pub)
         self.assertEqual(res["tpm2_enrolled_devices"], ["/dev/vda2"])
         self.assertTrue(res["secure_boot_enrolled"])
+        self.assertEqual(res["secure_boot_status"], "enrolled")
         self.assertIn(
             [
                 "systemd-cryptenroll",
@@ -178,6 +185,21 @@ class TestOobeFinish(unittest.TestCase):
             calls,
         )
         self.assertIn([str(fake_sb), "enroll", "--yes"], calls)
+
+    def test_secure_boot_pending_reboot_reports_honest_status(self) -> None:
+        (self.run_dir / "oobe-active").write_text("", encoding="utf-8")
+        (self.homed_dir / "sid.identity").write_text("{}", encoding="utf-8")
+        fake_sb = self.root / "mercury-secure-boot"
+        fake_sb.write_text("#!/bin/sh\n", encoding="utf-8")
+
+        def pending_run(cmd, **kwargs):
+            if cmd[:3] == ["mokutil", "--ignore-keyring", "--test-key"]:
+                return subprocess.CompletedProcess(cmd, 1, stdout="is not enrolled\n", stderr="")
+            return subprocess.CompletedProcess(cmd, 0, stdout="Queued Mercury's key\n", stderr="")
+
+        res = self._finish(enroll_sb=True, runner=pending_run, sb_helper=fake_sb)
+        self.assertFalse(res["secure_boot_enrolled"])
+        self.assertEqual(res["secure_boot_status"], "pending_reboot")
 
     def test_tpm2_enrollment_fails_closed_without_secure_boot_or_pcr_pubkey(self) -> None:
         fake_tpm = self.root / "tpmrm0"

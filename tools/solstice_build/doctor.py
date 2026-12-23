@@ -86,12 +86,23 @@ def check_image_toml(root: Path = DEFAULT_ROOT) -> list[str]:
     return errors
 
 
+def check_files_hygiene(root: Path = DEFAULT_ROOT) -> list[str]:
+    """Ensure local Python bytecode does not pollute files/ staged by BuildStream."""
+    errors: list[str] = []
+    files_dir = root / "files"
+    if files_dir.is_dir():
+        for bad in sorted(files_dir.rglob("__pycache__")):
+            errors.append(f"{bad.relative_to(root)}: stray __pycache__ under files/ (run python3 -B)")
+    return errors
+
+
 def run_doctor(root: Path = DEFAULT_ROOT, *, run_tests: bool = True) -> int:
     errors: list[str] = []
     errors.extend(check_image_toml(root))
     errors.extend(check_systemd_units(root))
     errors.extend(check_overlay_symlinks(root))
     errors.extend(check_os_release_and_sudoers(root))
+    errors.extend(check_files_hygiene(root))
 
     if errors:
         for err in errors:

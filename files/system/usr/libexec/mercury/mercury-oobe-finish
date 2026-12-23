@@ -102,11 +102,18 @@ def enroll_tpm2(
     return luks_devs
 
 
-def enroll_secure_boot(helper: Path = SECURE_BOOT_HELPER, runner=subprocess.run) -> bool:
+def enroll_secure_boot(
+    helper: Path = SECURE_BOOT_HELPER,
+    runner=subprocess.run,
+    cert: Path = DEFAULT_SECURE_BOOT_CERT,
+) -> str:
     if not helper.is_file():
         raise OobeFinishError(f"Secure Boot helper not found at {helper}")
     _run_checked([str(helper), "enroll", "--yes"], runner=runner)
-    return True
+    key = runner(["mokutil", "--ignore-keyring", "--test-key", str(cert)], check=False, capture_output=True, text=True)
+    if "already enrolled" in (key.stdout or "") + (key.stderr or ""):
+        return "enrolled"
+    return "pending_reboot"
 
 
 def _atomic_write_marker(path: Path) -> None:
@@ -147,7 +154,8 @@ def finish_oobe(
     if not has_human_user(homed_dir=homed_dir, passwd_path=passwd_path):
         raise OobeFinishError("refusing to complete OOBE before at least one user account exists")
 
-    sb_enrolled = enroll_secure_boot(helper=sb_helper, runner=runner) if enroll_sb else False
+    sb_status = enroll_secure_boot(helper=sb_helper, runner=runner) if enroll_sb else "skipped"
+    sb_enrolled = sb_status == "enrolled"
     tpm_devices = (
         enroll_tpm2(
             passphrase=passphrase,
@@ -169,6 +177,7 @@ def finish_oobe(
         "marker": str(complete_marker),
         "tpm2_enrolled_devices": tpm_devices,
         "secure_boot_enrolled": sb_enrolled,
+        "secure_boot_status": sb_status,
     }
 
 

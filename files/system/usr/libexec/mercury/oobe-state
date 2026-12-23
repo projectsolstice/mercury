@@ -17,6 +17,7 @@ DEFAULT_CMDLINE = Path("/proc/cmdline")
 DEFAULT_STATE_DIR = Path("/var/lib/mercury")
 DEFAULT_RUN_DIR = Path("/run/mercury")
 DEFAULT_LIVE_HOME = Path("/home/live")
+DEFAULT_HANDOFF_FILE = Path("/etc/mercury/install-handoff.json")
 LIVE_USER = "live"
 
 
@@ -77,6 +78,7 @@ def determine_mode(
     passwd_path: Path = DEFAULT_PASSWD,
     live_home: Path | None = None,
     create_live_user: bool = True,
+    handoff_file: Path = DEFAULT_HANDOFF_FILE,
 ) -> str:
     tokens = read_cmdline_tokens(cmdline_path)
     run_dir.mkdir(parents=True, exist_ok=True)
@@ -96,7 +98,9 @@ def determine_mode(
         return "live"
     if "mercury.oobe=0" in tokens or complete_marker.exists():
         return "greeter"
-    if has_human_user(homed_dir=homed_dir, passwd_path=passwd_path):
+    # Only auto-complete OOBE for upgraded/pre-seeded systems where a user
+    # already exists and no install handoff is waiting on mercury-oobe-finish.
+    if has_human_user(homed_dir=homed_dir, passwd_path=passwd_path) and not handoff_file.exists():
         _atomic_touch(complete_marker, 0o644)
         return "greeter"
     _atomic_touch(oobe_marker, 0o644)

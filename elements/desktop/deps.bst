@@ -14,6 +14,7 @@ depends:
 - gnome-build-meta.bst:freedesktop-sdk-extra.bst:components/spice-vdagent.bst
 - desktop/greetd.bst
 - desktop/triton.bst
+- gnome-build-meta.bst:core-deps/power-profiles-daemon.bst
 - freedesktop-sdk.bst:components/procps.bst
 - gnome-build-meta.bst:gnomeos-deps/fprintd.bst
 - desktop/adw-gtk3.bst

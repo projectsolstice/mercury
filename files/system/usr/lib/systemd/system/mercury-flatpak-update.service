@@ -1,5 +1,6 @@
 [Unit]
 Description=Update system Flatpaks
+ConditionKernelCommandLine=!mercury.live=1
 Wants=network-online.target
 After=network-online.target
 ConditionACPower=true

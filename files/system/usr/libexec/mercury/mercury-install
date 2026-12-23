@@ -526,6 +526,14 @@ def main(argv=None):
                 for d in disks:
                     print(f"{d['path']:<22} {d['size_bytes'] / 1024**3:10.1f}  {d['transport']:<10} {d['model']}")
         else:
+            if os.environ.get("PKEXEC_UID"):
+                if (
+                    args.source_imgref != DEFAULT_SOURCE
+                    or args.target_imgref != DEFAULT_TARGET
+                    or args.allow_loop
+                    or args.generic_image
+                ):
+                    raise InstallError("override flags are not permitted via polkit")
             result = install(args, stage)
             emit(result) if args.json else print(f"Mercury installed on {result['disk']}.")
     except BrokenPipeError:
