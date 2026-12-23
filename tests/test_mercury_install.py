@@ -494,6 +494,18 @@ class InstallTests(unittest.TestCase):
             ("umount", str(self.mnt)),
         ])
 
+    def test_pkexec_rejects_override_flags(self):
+        for flag in (
+            ("--allow-loop",),
+            ("--generic-image",),
+            ("--source-imgref", "oci:/tmp/evil"),
+            ("--target-imgref", "ghcr.io/evil/img:latest"),
+        ):
+            with self.subTest(flag=flag), patch.dict(os.environ, {"PKEXEC_UID": "1000"}):
+                status, events = self.run_install(*flag)
+                self.assertEqual(status, 1)
+                self.assertIn("not permitted via polkit", events[-1]["message"])
+
 
 tempfile_mkdtemp = tempfile.mkdtemp
 

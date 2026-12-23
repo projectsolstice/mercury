@@ -15,6 +15,8 @@ variables:
 config:
   install-commands:
   - cp -rT overlay "%{install-root}"
+  - find "%{install-root}" -type d -name __pycache__ -exec rm -rf {} +
+  - find "%{install-root}" -name '*.pyc' -delete
   # Git stores executable bits and symlinks. Only sudoers needs a custom mode.
   - chmod 0440 "%{install-root}/etc/sudoers.d/mercury-bootc"
   - |

@@ -1,5 +1,6 @@
 [Unit]
 Description=Update system Flatpaks daily
+ConditionKernelCommandLine=!mercury.live=1
 
 [Timer]
 OnCalendar=daily
