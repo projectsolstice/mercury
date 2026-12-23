@@ -149,8 +149,11 @@ class TestOobeFinish(unittest.TestCase):
                 return subprocess.CompletedProcess(cmd, 0, stdout="SecureBoot enabled\n", stderr="")
             if cmd[:3] == ["mokutil", "--ignore-keyring", "--test-key"]:
                 return subprocess.CompletedProcess(cmd, 0, stdout="already enrolled\n", stderr="")
+            if cmd[0] == "findmnt":
+                return subprocess.CompletedProcess(cmd, 0, stdout="/dev/mapper/root[/root]\n", stderr="")
             if cmd[0] == "lsblk":
-                return subprocess.CompletedProcess(cmd, 0, stdout="/dev/vda1 vfat\n/dev/vda2 crypto_LUKS\n", stderr="")
+                self.assertEqual(cmd, ["lsblk", "-nsrpo", "PATH,FSTYPE", "/dev/mapper/root"])
+                return subprocess.CompletedProcess(cmd, 0, stdout="/dev/mapper/root btrfs\n/dev/vda2 crypto_LUKS\n", stderr="")
             if cmd[0] == "systemd-cryptenroll":
                 self.assertEqual(kwargs["env"]["PASSWORD"], "secret-pass")
             elif cmd[0] == str(fake_sb):
@@ -191,6 +194,8 @@ class TestOobeFinish(unittest.TestCase):
                 return subprocess.CompletedProcess(cmd, 0, stdout="SecureBoot enabled\n", stderr="")
             if cmd[:3] == ["mokutil", "--ignore-keyring", "--test-key"]:
                 return subprocess.CompletedProcess(cmd, 0, stdout="already enrolled\n", stderr="")
+            if cmd[0] == "findmnt":
+                return subprocess.CompletedProcess(cmd, 0, stdout="/dev/mapper/root\n", stderr="")
             return subprocess.CompletedProcess(cmd, 0, stdout="/dev/vda2 crypto_LUKS\n", stderr="")
 
         with self.assertRaises(oobe_finish.OobeFinishError):

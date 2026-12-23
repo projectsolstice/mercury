@@ -106,7 +106,7 @@ jobs:
           targets: ${{ matrix.targets }}
           # Kernel slice builds the full boot layer.
           package-slice: ${{ matrix.name != 'kernel' }}
-          cache-push: 'true'
+          cache-push: ${{ github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && 'true' || 'false' }}
           registry-token: ${{ github.token }}
           log-name: buildstream-logs-${{ matrix.name }}
 
@@ -130,9 +130,10 @@ jobs:
     outputs:
       digest: ${{ steps.push.outputs.digest }}
     env:
-      # Production signing keys and GHCR publish run only on main / dispatch;
-      # PR builds use ephemeral test keys under files/boot-keys/private/ and skip publish.
-      SIGN: ${{ github.event_name != 'pull_request' }}
+      # Production signing keys, cache writes, and GHCR publish run only on
+      # trusted main builds; PRs and feature-branch dispatches use ephemeral
+      # test keys under files/boot-keys/private/ and skip publish.
+      SIGN: ${{ github.ref == 'refs/heads/main' && github.event_name != 'pull_request' }}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -179,8 +180,9 @@ jobs:
 
       # Mirror the runtime closure (not build-time deps or composed oci/*
       # layers) into GHCR before any signing key is staged, so future runs
-      # pull from GHCR instead of gbm.gnome.org.
+      # pull from GHCR instead of gbm.gnome.org. Main-only so PRs stay read-only.
       - name: Mirror runtime cache
+        if: env.SIGN == 'true'
         continue-on-error: true
         env:
           CACHE_PUSH: '1'

@@ -63,9 +63,11 @@ runs:
       run: |
         set -o pipefail
         mkdir -p logs
+        start_ts=$(date +%s)
         status=0
         timeout --kill-after=2m "${BUDGET}m" bash scripts/build-ci.sh 2>&1 | tee logs/bst-console.log || status=$?
-        if [ "$status" = 124 ] || [ "$status" = 137 ]; then
+        elapsed=$(( $(date +%s) - start_ts ))
+        if [ "$status" = 124 ] || { [ "$status" = 137 ] && [ "$elapsed" -ge $(( BUDGET * 60 )) ]; }; then
           # timeout signals `just`, not the bst container it started.
           podman ps --format '{{.ID}} {{.Names}}' | awk '$2 != "bst-cache-proxy" {print $1}' | xargs -r podman kill
           echo "timed_out=true" >> "$GITHUB_OUTPUT"

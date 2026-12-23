@@ -38,7 +38,9 @@ def tar_element(url: str, ref: str) -> str:
 class PolicyTests(unittest.TestCase):
     def test_repository_policy_loads(self):
         policy = updater.load_policy()
-        self.assertEqual(set(policy.groups), {"routine", "core", "junctions"})
+        self.assertEqual(set(policy.groups), {"solstice", "routine", "core", "junctions"})
+        self.assertTrue(policy.groups["solstice"].automerge)
+        self.assertEqual(policy.groups["solstice"].min_age_days, 0)
         self.assertTrue(policy.groups["routine"].automerge)
         self.assertEqual(policy.groups["routine"].min_age_days, 3)
         self.assertFalse(policy.groups["core"].automerge)
@@ -107,7 +109,7 @@ class SelectionTests(unittest.TestCase):
             self.assertEqual(updater.main(["--list"]), 0)
         run.assert_not_called()
         groups = {line.split("\t")[0] for line in out.getvalue().splitlines()}
-        self.assertEqual(groups, {"routine", "core", "junctions"})
+        self.assertEqual(groups, {"solstice", "routine", "core", "junctions"})
 
     def test_followers_pinned_and_unknown_cannot_be_selected(self):
         for args in (["--element", "apps/zig.bst"], ["--element", "boot/fedora-shim.bst"],
@@ -125,7 +127,7 @@ class SelectionTests(unittest.TestCase):
         owners = update.call_args.args[2]
         self.assertNotIn("apps/ydotool.bst", owners)
         self.assertNotIn("apps/kanata.bst", owners)
-        self.assertIn("system/kuiper.bst", owners)
+        self.assertIn("desktop/greetd.bst", owners)
 
 
 class PinTests(unittest.TestCase):

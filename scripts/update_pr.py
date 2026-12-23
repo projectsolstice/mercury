@@ -81,8 +81,14 @@ def body(report: dict, group: str, automerge: bool, run_url: str, majors: list[s
 
 
 def fetch_branch(branch: str) -> str:
+    probe = run("git", "ls-remote", "--exit-code", "--heads", REMOTE, branch, check=False)
+    if probe.returncode == 2:
+        return ""
+    if probe.returncode != 0:
+        raise RuntimeError(f"git ls-remote failed for {branch}: {probe.stderr.strip()}")
     ref = f"refs/remotes/{REMOTE}/{branch}"
-    return ref if run("git", "fetch", "--quiet", REMOTE, f"+refs/heads/{branch}:{ref}", check=False).returncode == 0 else ""
+    run("git", "fetch", "--quiet", REMOTE, f"+refs/heads/{branch}:{ref}", check=True)
+    return ref
 
 
 def foreign_commits(remote_ref: str, base: str) -> list[str]:
@@ -105,16 +111,16 @@ def publish(report: dict, base: str, run_url: str, policy: sources.Policy | None
     branch = f"auto/update-{group}"
     existing = gh("pr", "list", "--head", branch, "--state", "open", "--json", "number", "--jq", ".[0].number // empty")
 
-    if not report["updates"]:
-        if existing:
-            gh("pr", "close", existing, "--delete-branch", "--comment", "Nothing left to update.")
-            print(f"Closed #{existing}")
-        return 0
-
     remote_ref = fetch_branch(branch)
     foreign = foreign_commits(remote_ref, base) if remote_ref else []
     if foreign:
         print(f"::warning::{branch} has non-bot commits ({', '.join(foreign)}); leaving alone.")
+        return 0
+
+    if not report["updates"]:
+        if existing and not report.get("failures") and not report.get("deferred"):
+            gh("pr", "close", existing, "--delete-branch", "--comment", "Nothing left to update.")
+            print(f"Closed #{existing}")
         return 0
 
     git("checkout", "-B", branch)

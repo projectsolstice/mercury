@@ -13,6 +13,13 @@
 #   pinned  = "<reason>" a decision someone must make before the pin can move,
 #                        never a missing updater
 
+[groups.solstice]
+# First-party Project Solstice repos (Triton, Kuiper): never blocked by
+# third-party routine failures, zero cooldown, auto-merged once CI passes.
+automerge = true
+min_age_days = 0
+title = "solstice"
+
 [groups.routine]
 # Merged automatically once Validate and the full build + boot test pass,
 # after holding third-party updates for a 3-day release cooldown.
@@ -104,16 +111,16 @@ replacement = "pam_u2f-{version}.tar.gz"
 tag_pattern = '[0-9]+\.[0-9]+\.[0-9]+'
 link = "https://github.com/Yubico/pam-u2f/releases/tag/pam_u2f-{version}"
 
-# ── routine ──────────────────────────────────────────────────────────────────
+# ── solstice ─────────────────────────────────────────────────────────────────
 
 ["desktop/triton.bst"]
-group = "routine"
-min_age_days = 0
+group = "solstice"
 note = "greeter, niri session, and lock screen"
 
 ["system/kuiper.bst"]
-group = "routine"
-min_age_days = 0
+group = "solstice"
+
+# ── routine ──────────────────────────────────────────────────────────────────
 
 ["desktop/adw-gtk3.bst"]
 group = "routine"

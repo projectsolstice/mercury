@@ -33,7 +33,7 @@ def check_systemd_units(root: Path = ROOT) -> list[str]:
         is_oneshot = any(line == "Type=oneshot" for line in lines)
         bad_restart = [
             line for line in lines
-            if line.startswith("Restart=") and line != "Restart=no"
+            if line in ("Restart=always", "Restart=on-success")
         ]
         if is_oneshot and bad_restart:
             rel = unit.relative_to(root)

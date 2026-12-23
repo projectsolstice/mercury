@@ -16,15 +16,15 @@ class MercuryDevTests(unittest.TestCase):
         self.assertEqual(mercury_dev.check_overlay_symlinks(ROOT), [])
         self.assertEqual(mercury_dev.check_os_release_and_sudoers(ROOT), [])
 
-    def test_doctor_catches_oneshot_with_restart(self):
+    def test_doctor_catches_oneshot_with_invalid_restart(self):
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
             unit = root / "files/system/usr/lib/systemd/system/mercury-bad.service"
             unit.parent.mkdir(parents=True)
-            unit.write_text("[Service]\nType=oneshot\nRestart=on-failure\n", encoding="utf-8")
+            unit.write_text("[Service]\nType=oneshot\nRestart=always\n", encoding="utf-8")
             errs = mercury_dev.check_systemd_units(root)
             self.assertEqual(len(errs), 1)
-            self.assertIn("Type=oneshot cannot set Restart=on-failure", errs[0])
+            self.assertIn("Type=oneshot cannot set Restart=always", errs[0])
 
     def test_doctor_catches_broken_mercury_unit_symlink(self):
         with tempfile.TemporaryDirectory() as td:
