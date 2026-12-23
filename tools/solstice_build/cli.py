@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -55,15 +56,17 @@ def _run_sbom(config: ImageConfig) -> int:
         (Path.home() / d).mkdir(parents=True, exist_ok=True)
     sha = subprocess.run(["git", "rev-parse", "HEAD"], cwd=config.root, capture_output=True, text=True, check=False).stdout.strip() or "unknown"
     script = (
-        f"bst --no-colors -o secure_boot_signing true show --deps none {config.target} >/dev/null\n"
+        f"bst --no-colors -o secure_boot_signing false show --deps none {config.target} >/dev/null\n"
         "for i in 1 2 3; do\n"
         "  pip install --quiet git+https://gitlab.com/BuildStream/buildstream-sbom.git@0706fec3bedf6f73bd9d2fed32c2aed585feef8d && break\n"
         '  [[ "$i" == 3 ]] && exit 1; sleep 5\n'
         "done\n"
+        f"rm -f /src/{config.name}.spdx.json.tmp\n"
         f"buildstream-sbom {config.target} --spdx-name {config.name} "
         f'--spdx-namespace "{config.sbom_namespace}/{sha}" '
         f'--spdx-creator "Tool: buildstream-sbom" --spdx-creator "Organization: {config.sbom_organization}" '
-        f"--deps all --option secure_boot_signing true --output /src/{config.name}.spdx.json\n"
+        f"--deps all --option secure_boot_signing false --output /src/{config.name}.spdx.json.tmp\n"
+        f"mv -f /src/{config.name}.spdx.json.tmp /src/{config.name}.spdx.json\n"
     )
     res = subprocess.run(
         [
@@ -90,12 +93,15 @@ def _check_base_cache_key_invariance(config: ImageConfig) -> int:
             ["--no-colors", "show", "--deps", "none", "--format", "%{full-key}", config.base_target],
             config,
             capture=True,
-            env={"BUILD_SECURE_BOOT_SIGNING": signing},
+            env={"BST_FLAGS": "", "BST_FLAGS_OVERRIDE": "", "BUILD_SECURE_BOOT_SIGNING": signing},
         )
         if res.returncode != 0:
             return res.returncode
         lines = [line.strip() for line in (res.stdout or "").splitlines() if line.strip()]
         keys[signing] = lines[-1] if lines else ""
+        if not re.fullmatch(r"[0-9a-f]{64}", keys[signing]):
+            print(f"ERROR: unexpected {config.base_target} cache key: {keys[signing]!r}", file=sys.stderr)
+            return 1
     if not keys["false"] or keys["false"] != keys["true"]:
         print(
             f"ERROR: {config.base_target} cache key depends on secure_boot_signing "
@@ -184,8 +190,6 @@ def main(argv: list[str] | None = None) -> int:
         if rc != 0:
             return rc
         return _check_base_cache_key_invariance(config)
-    if ns.command == "bst":
-        return bst.run_bst(ns.args, config).returncode
     if ns.command == "cache-proxy":
         return bst.cache_proxy(ns.action, config)
     if ns.command == "test-cache-proxy":
@@ -214,8 +218,6 @@ def main(argv: list[str] | None = None) -> int:
         return vm.vm_test(config)
     if ns.command == "vm-boot":
         return vm.vm_boot(config, iso=ns.iso, disk=ns.disk, memory_mb=ns.memory, cpus=ns.cpus, autologin_root=not ns.no_autologin)
-    if ns.command == "update-sources":
-        return subprocess.run([sys.executable, "scripts/update_sources.py", *ns.args], cwd=config.root, check=False).returncode
     if ns.command == "lint":
         return _run_lint(config)
     if ns.command == "sbom":

@@ -497,6 +497,7 @@ class Report:
     updates: list[Update] = field(default_factory=list)
     deferred: list[dict] = field(default_factory=list)
     failures: list[dict] = field(default_factory=list)
+    skipped: list[str] = field(default_factory=list)
 
     def to_json(self) -> str:
         return json.dumps(asdict(self), indent=2) + "\n"
@@ -615,10 +616,14 @@ def main(argv: list[str] | None = None) -> int:
             if name not in policy.groups:
                 parser.error(f"unknown group {name!r}")
         groups = {name: [o for o in policy.owners(name) if o not in skip] for name in names}
+        skipped_by_group = {name: [o for o in policy.owners(name) if o in skip] for name in names}
+    if args.element:
+        skipped_by_group = {}
 
     failed = False
     for name, owners in groups.items():
         report = update_group(policy, name, owners, check_cooldown=not args.no_cooldown)
+        report.skipped = skipped_by_group.get(name, [])
         if args.report:
             args.report.parent.mkdir(parents=True, exist_ok=True)
             args.report.write_text(report.to_json())
@@ -627,7 +632,7 @@ def main(argv: list[str] | None = None) -> int:
     if failed:
         print("Failed updates were restored to their starting contents.", file=sys.stderr)
         return 1
-    print("Review git diff, then run just validate.")
+    print("Review git diff, then run mise run validate.")
     return 0
 
 

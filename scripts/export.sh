@@ -110,7 +110,7 @@ cleanup() {
 }
 trap cleanup EXIT
 if [[ ${1:-} != --checked-out ]]; then
-    just bst artifact checkout oci/mercury.bst --directory "/src/$scratch/bundle"
+    python3 -B -m tools.solstice_build bst artifact checkout "${BUILD_TARGET:-oci/mercury.bst}" --directory "/src/$scratch/bundle"
 fi
 # Keep restored setuid files inaccessible outside the packing process.
 mkdir "$scratch/output" "$scratch/kernel" "$scratch/uki-out"

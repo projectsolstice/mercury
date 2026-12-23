@@ -118,7 +118,7 @@ def publish(report: dict, base: str, run_url: str, policy: sources.Policy | None
         return 0
 
     if not report["updates"]:
-        if existing and not report.get("failures") and not report.get("deferred"):
+        if existing and not report.get("failures") and not report.get("deferred") and not report.get("skipped"):
             gh("pr", "close", existing, "--delete-branch", "--comment", "Nothing left to update.")
             print(f"Closed #{existing}")
         return 0
@@ -132,7 +132,11 @@ def publish(report: dict, base: str, run_url: str, policy: sources.Policy | None
         raise SystemExit(f"Changes outside reported updates:\n{leftover}")
 
     if not (existing and remote_ref and run("git", "diff", "--quiet", remote_ref, "HEAD", check=False).returncode == 0):
-        git("push", "--force", REMOTE, f"HEAD:refs/heads/{branch}")
+        if remote_ref:
+            remote_sha = git("rev-parse", remote_ref)
+            git("push", f"--force-with-lease=refs/heads/{branch}:{remote_sha}", REMOTE, f"HEAD:refs/heads/{branch}")
+        else:
+            git("push", REMOTE, f"HEAD:refs/heads/{branch}")
 
     majors = [u["element"] for u in report["updates"] if u.get("major")]
     automerge = settings.automerge and not majors

@@ -192,7 +192,7 @@ def ensure_source_image(image):
     if subprocess.run(["podman", "image", "exists", "--", image], check=False).returncode == 0:
         return
     if image.startswith("localhost/"):
-        raise ValueError(f"Local image not found in podman: {image}. Run `just build` / `just export` or pass a pullable image.")
+        raise ValueError(f"Local image not found in podman: {image}. Run `mise run build` / `mise run export` or pass a pullable image.")
     subprocess.run(["podman", "pull", "--", image], check=True)
 
 
