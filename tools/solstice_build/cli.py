@@ -80,6 +80,33 @@ def _run_sbom(config: ImageConfig) -> int:
     return res.returncode
 
 
+def _check_base_cache_key_invariance(config: ImageConfig) -> int:
+    """Verify the base image cache key is identical with and without Secure Boot signing."""
+    if not config.base_target:
+        return 0
+    keys: dict[str, str] = {}
+    for signing in ("false", "true"):
+        res = bst.run_bst(
+            ["--no-colors", "show", "--deps", "none", "--format", "%{full-key}", config.base_target],
+            config,
+            capture=True,
+            env={"BUILD_SECURE_BOOT_SIGNING": signing},
+        )
+        if res.returncode != 0:
+            return res.returncode
+        lines = [line.strip() for line in (res.stdout or "").splitlines() if line.strip()]
+        keys[signing] = lines[-1] if lines else ""
+    if not keys["false"] or keys["false"] != keys["true"]:
+        print(
+            f"ERROR: {config.base_target} cache key depends on secure_boot_signing "
+            f"(false={keys['false']!r}, true={keys['true']!r})",
+            file=sys.stderr,
+        )
+        return 1
+    print(f"OK: {config.base_target} cache key invariant across secure_boot_signing ({keys['false'][:12]})")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     raw = list(sys.argv[1:] if argv is None else argv)
     config = ImageConfig.load()
@@ -153,7 +180,10 @@ def main(argv: list[str] | None = None) -> int:
         rc = doctor.run_doctor(config.root, run_tests=True)
         if rc != 0:
             return rc
-        return bst.run_bst(["show", "--deps", "all", config.target], config).returncode
+        rc = bst.run_bst(["show", "--deps", "all", config.target], config).returncode
+        if rc != 0:
+            return rc
+        return _check_base_cache_key_invariance(config)
     if ns.command == "bst":
         return bst.run_bst(ns.args, config).returncode
     if ns.command == "cache-proxy":

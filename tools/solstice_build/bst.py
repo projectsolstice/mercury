@@ -31,18 +31,26 @@ def build_bst_flags(env: dict[str, str] | None = None) -> list[str]:
     return flags
 
 
-def run_bst(args: list[str], config: ImageConfig, *, capture: bool = False) -> subprocess.CompletedProcess[str]:
-    runner = os.environ.get("BST_RUNNER", "")
+def run_bst(
+    args: list[str],
+    config: ImageConfig,
+    *,
+    capture: bool = False,
+    env: dict[str, str] | None = None,
+) -> subprocess.CompletedProcess[str]:
+    effective_env = os.environ if env is None else {**os.environ, **env}
+    runner = effective_env.get("BST_RUNNER", "")
     if runner:
         return subprocess.run(
             [runner, *args],
             cwd=config.root,
+            env=effective_env,
             check=False,
             text=True,
             stdout=subprocess.PIPE if capture else None,
         )
 
-    flags = build_bst_flags()
+    flags = build_bst_flags(effective_env)
     cache_dir = Path.home() / ".cache/buildstream"
     cache_dir.mkdir(parents=True, exist_ok=True)
     cmd = [
