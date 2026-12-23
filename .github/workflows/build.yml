@@ -14,7 +14,8 @@ on:
       - "files/**"
       - "plugins/**"
       - "patches/**"
-      - "Justfile"
+      - "image.toml"
+      - "tools/**"
       - "project.conf"
       - "include/**"
       - "scripts/bst_ghcr_cache.py"
@@ -78,11 +79,6 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Install just
-        uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
-        with:
-          tool: just
-
       # Reclaim preinstalled toolchain images asynchronously so BuildStream
       # starts pulling immediately instead of blocking ~1-2 min on `rm -rf`.
       - name: Free disk space (async)
@@ -140,11 +136,6 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Install just
-        uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
-        with:
-          tool: just
-
       # Reclaim preinstalled toolchains in the background while BuildStream
       # assembles the image; wait for completion before checkout and packaging.
       - name: Free disk space (async)
@@ -193,9 +184,9 @@ jobs:
           CACHE_PROXY_STORE: ${{ runner.temp }}/cache-proxy
           BST_FLAGS: --no-interactive --config /src/buildstream-ci.conf
         run: |
-          trap 'just cache-proxy stop' EXIT
-          just cache-proxy start
-          just bst artifact push --deps run --artifact-remote http://127.0.0.1:50051 oci/layers/mercury-stack.bst
+          trap 'python3 -B -m tools.solstice_build cache-proxy stop' EXIT
+          python3 -B -m tools.solstice_build cache-proxy start
+          python3 -B -m tools.solstice_build bst artifact push --deps run --artifact-remote http://127.0.0.1:50051 oci/layers/mercury-stack.bst
 
       # Read-only cache pass for Secure Boot signing: the signing key is staged
       # locally, so nothing built here may leave the runner.
@@ -205,7 +196,7 @@ jobs:
           REGISTRY_USER: ${{ github.actor }}
           REGISTRY_TOKEN: ${{ github.token }}
           CACHE_PROXY_STORE: ${{ runner.temp }}/cache-proxy
-        run: just cache-proxy start
+        run: python3 -B -m tools.solstice_build cache-proxy start
 
       # Reuse the image build's read-only buildstream-ci.conf.
       - name: Write Secure Boot key
@@ -234,15 +225,15 @@ jobs:
       - name: Generate ephemeral test signing keys (PR)
         if: env.SIGN != 'true'
         run: |
-          just secure-boot-keygen ephemeral
-          just pcr-keygen ephemeral
+          python3 -B -m tools.solstice_build secure-boot-keygen ephemeral
+          python3 -B -m tools.solstice_build pcr-keygen ephemeral
 
       # BuildStream schedules the signed EFI chain and modules via oci/mercury.bst.
       - name: Build signed image
         env:
           BST_FLAGS: --no-interactive --config /src/buildstream-ci.conf
           BUILD_SECURE_BOOT_SIGNING: 'true'
-        run: just bst build oci/mercury.bst
+        run: python3 -B -m tools.solstice_build bst build oci/mercury.bst
 
       - name: Wait for disk cleanup
         timeout-minutes: 5
@@ -266,9 +257,9 @@ jobs:
           echo "scratch=$scratch" >> "$GITHUB_OUTPUT"
           echo "MERCURY_ROOTFS=$PWD/$scratch/unpacked" >> "$GITHUB_ENV"
           echo "MERCURY_OCI=$PWD/$scratch/output/image" >> "$GITHUB_ENV"
-          sudo podman pull --quiet --retry 2 --retry-delay 10s "$(just --evaluate chunkah_image)" >/dev/null &
+          sudo podman pull --quiet --retry 2 --retry-delay 10s "$(python3 -B -m tools.solstice_build eval chunkah_image)" >/dev/null &
           pull_chunkah=$!
-          just bst artifact checkout oci/mercury.bst --directory "/src/$scratch/bundle"
+          python3 -B -m tools.solstice_build bst artifact checkout oci/mercury.bst --directory "/src/$scratch/bundle"
           wait "$pull_chunkah"
 
       - name: Write PCR signing key
@@ -293,13 +284,13 @@ jobs:
           # renovate: datasource=pypi depName=virt-firmware
           VIRT_FIRMWARE_VERSION: "26.12"
         run: |
-          just cache-proxy stop
+          python3 -B -m tools.solstice_build cache-proxy stop
           sudo rm -rf "${HOME}/.cache/buildstream" "${RUNNER_TEMP}/cache-proxy" &
           cleanup=$!
           tooling_log="${RUNNER_TEMP}/vm-tooling.log"
           bash scripts/vm/setup-ci.sh >"$tooling_log" 2>&1 &
           tooling=$!
-          just pack-checked-out "$SCRATCH"
+          python3 -B -m tools.solstice_build pack-checked-out "$SCRATCH"
           rm -f files/boot-keys/private/secure-boot.key files/boot-keys/private/tpm2-pcr-private-key.pem
           if ! wait "$tooling"; then
             echo "::error::VM tooling installation failed:"
@@ -317,8 +308,8 @@ jobs:
           echo "==> Unpacking OCI image..."
           sudo umoci raw unpack --image "$MERCURY_OCI:latest" "$MERCURY_ROOTFS"
           sudo python3 -I scripts/image_rootfs.py verify "$MERCURY_ROOTFS" "$SCRATCH/bundle/metadata.jsonl"
-          just verify-uki "$MERCURY_ROOTFS"
-          just lint
+          python3 -B -m tools.solstice_build verify-uki "$MERCURY_ROOTFS"
+          python3 -B -m tools.solstice_build lint
           wait "$cleanup"
 
       - name: Remove signing keys
@@ -337,7 +328,7 @@ jobs:
           ROOTFUL=1 timeout 5m bash scripts/secure_boot_test.sh "$MERCURY_ROOTFS" &
           probe=$!
           status=0
-          just install-test || { status=$?; echo "::error::Installation test failed ($status)"; }
+          python3 -B -m tools.solstice_build vm-test || { status=$?; echo "::error::Installation test failed ($status)"; }
           wait "$probe" || { status=$?; echo "::error::Secure Boot probe failed ($status)"; }
           rm -f install-test.raw
           exit "$status"
@@ -443,7 +434,7 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
-          just sbom
+          python3 -B -m tools.solstice_build sbom
           echo "$GH_TOKEN" | cosign login ghcr.io --username "$GH_ACTOR" --password-stdin
           cosign attest --yes --timeout 10m --type spdxjson \
             --predicate mercury.spdx.json "${IMAGE}@${DIGEST}"

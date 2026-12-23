@@ -31,17 +31,12 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Install just
-        uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
-        with:
-          tool: just
-
       # Both values of the signing option, so neither build's artifacts
       # look stale.
       - name: List live artifacts
         run: |
           for signing in false true; do
-            BUILD_SECURE_BOOT_SIGNING="$signing" just bst show --deps all \
+            BUILD_SECURE_BOOT_SIGNING="$signing" python3 -B -m tools.solstice_build bst show --deps all \
               --format '%{name}||%{full-key}' oci/mercury.bst \
               | sed 's/\x1b\[[0-9;]*m//g' > "keys-${signing}.txt"
           done

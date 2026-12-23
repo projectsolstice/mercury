@@ -12,20 +12,20 @@ ROOT = Path(__file__).resolve().parents[1]
 class CiBuildTests(unittest.TestCase):
     def run_ci(self, targets, graph="", packages=True):
         with tempfile.TemporaryDirectory() as tmp:
-            stub = Path(tmp) / "just"
+            stub = Path(tmp) / "bst-stub"
             stub.write_text("""#!/bin/bash
-if [[ $2 == --no-colors ]]; then
-    [[ $3 == show && $4 == --deps && $5 == run ]] || exit 2
+if [[ $1 == --no-colors ]]; then
+    [[ $2 == show && $3 == --deps && $4 == run ]] || exit 2
     [[ $GRAPH != fail ]] || exit 42
     echo "$GRAPH"
 else
-    echo "$@"
+    echo "bst $*"
 fi
 """)
             stub.chmod(0o755)
             return subprocess.run(
                 ["bash", "scripts/build-ci.sh"], cwd=ROOT, text=True, capture_output=True,
-                env=dict(os.environ, PATH=f"{tmp}:{os.environ['PATH']}", TARGETS=targets,
+                env=dict(os.environ, BST_RUNNER=str(stub), TARGETS=targets,
                          PACKAGE_SLICE=str(packages).lower(), GRAPH=graph),
             )
 

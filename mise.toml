@@ -1,0 +1,51 @@
+# Local developer task entry points for Mercury.
+# CI invokes `python3 -B -m tools.solstice_build <cmd>` directly so local and
+# CI run the exact same stdlib Python code without extra runner setup.
+
+[tasks.doctor]
+description = "Run static repo hygiene checks and unit tests"
+run = "python3 -B -m tools.solstice_build doctor"
+
+[tasks.test]
+description = "Alias for doctor (static checks + unit tests)"
+run = "python3 -B -m tools.solstice_build doctor"
+
+[tasks.validate]
+description = "Run doctor, unit tests, and full BuildStream graph validation"
+run = "python3 -B -m tools.solstice_build validate"
+
+[tasks.bst]
+description = "Run BuildStream inside the pinned bst2 container"
+run = "python3 -B -m tools.solstice_build bst"
+
+[tasks.build]
+description = "Build the OCI image and export to Podman"
+run = "python3 -B -m tools.solstice_build build"
+
+[tasks.export]
+description = "Pack the built image with Chunkah and load into Podman"
+run = "python3 -B -m tools.solstice_build export"
+
+[tasks.iso]
+description = "Build the offline UEFI live installer ISO"
+run = "python3 -B -m tools.solstice_build iso"
+
+[tasks.lint]
+description = "Run bootc container lint and composefs/zram/oomd checks"
+run = "python3 -B -m tools.solstice_build lint"
+
+[tasks."vm:test"]
+description = "Run unencrypted + LUKS2 install, OOBE, and boot checks in QEMU"
+run = "python3 -B -m tools.solstice_build vm-test"
+
+[tasks."vm:boot"]
+description = "Boot an ISO or disk in QEMU with serial console + SMBIOS root autologin"
+run = "python3 -B -m tools.solstice_build vm-boot"
+
+[tasks.update]
+description = "Update source pins per updates.toml"
+run = "python3 -B -m tools.solstice_build update-sources"
+
+[tasks.clean]
+description = "Remove generated build and test artifacts"
+run = "python3 -B -m tools.solstice_build clean"

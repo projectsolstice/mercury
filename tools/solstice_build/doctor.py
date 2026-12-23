@@ -1,25 +1,18 @@
-#!/usr/bin/env python3
-"""Unified Mercury repo maintenance CLI (`mercury-dev`).
-
-Provides a single fast entry point for static repo hygiene checks (`doctor`)
-and dispatching Mercury's repo-side maintenance tasks (updates, ISO builds,
-image export, VM install tests, and source generators).
-"""
+"""Fast static repo hygiene checks and unit test runner (`doctor`)."""
 
 from __future__ import annotations
 
-import argparse
 import os
 from pathlib import Path
 import re
 import subprocess
 import sys
 
-ROOT = Path(__file__).resolve().parents[1]
+from tools.solstice_build.config import DEFAULT_ROOT, ImageConfig
 
 
-def check_systemd_units(root: Path = ROOT) -> list[str]:
-    """Catch common systemd unit bugs statically before image build."""
+def check_systemd_units(root: Path = DEFAULT_ROOT) -> list[str]:
+    """Catch invalid systemd unit directives statically before image build."""
     errors: list[str] = []
     systemd_root = root / "files/system/usr/lib/systemd"
     if not systemd_root.is_dir():
@@ -41,8 +34,8 @@ def check_systemd_units(root: Path = ROOT) -> list[str]:
     return errors
 
 
-def check_overlay_symlinks(root: Path = ROOT) -> list[str]:
-    """Ensure relative symlinks under files/system/usr/lib/systemd resolve."""
+def check_overlay_symlinks(root: Path = DEFAULT_ROOT) -> list[str]:
+    """Ensure relative symlinks to image-owned systemd units resolve."""
     errors: list[str] = []
     systemd_root = root / "files/system/usr/lib/systemd"
     if not systemd_root.is_dir():
@@ -55,15 +48,12 @@ def check_overlay_symlinks(root: Path = ROOT) -> list[str]:
         if target == "/dev/null" or target.startswith("/"):
             continue
         resolved = (path.parent / target).resolve()
-        # Upstream units (e.g. oo7-daemon.service, systemd-oomd.service) live in
-        # the base image rather than files/system, so only flag broken links that
-        # point to a mercury-* unit missing from the overlay.
         if Path(target).name.startswith("mercury-") and not resolved.exists():
             errors.append(f"{path.relative_to(root)}: broken symlink -> {target}")
     return errors
 
 
-def check_os_release_and_sudoers(root: Path = ROOT) -> list[str]:
+def check_os_release_and_sudoers(root: Path = DEFAULT_ROOT) -> list[str]:
     """Catch stale ostree refs and duplicate sudoers entries."""
     errors: list[str] = []
     os_release = root / "include/os-release.yml"
@@ -81,9 +71,24 @@ def check_os_release_and_sudoers(root: Path = ROOT) -> list[str]:
     return errors
 
 
-def run_doctor(root: Path = ROOT, *, run_tests: bool = True) -> int:
-    """Run all fast static repo checks (and optionally the Python test suite)."""
+def check_image_toml(root: Path = DEFAULT_ROOT) -> list[str]:
+    """Ensure image.toml parses cleanly and pins container images by sha256 digest."""
     errors: list[str] = []
+    if not (root / "image.toml").is_file():
+        return ["image.toml: missing declarative image configuration"]
+    try:
+        cfg = ImageConfig.load(root)
+    except Exception as exc:
+        return [f"image.toml: failed to parse ({exc})"]
+    for label, ref in (("containers.bst2", cfg.bst2_image), ("containers.chunkah", cfg.chunkah_image)):
+        if "@sha256:" not in ref:
+            errors.append(f"image.toml: {label} must be pinned by @sha256 digest")
+    return errors
+
+
+def run_doctor(root: Path = DEFAULT_ROOT, *, run_tests: bool = True) -> int:
+    errors: list[str] = []
+    errors.extend(check_image_toml(root))
     errors.extend(check_systemd_units(root))
     errors.extend(check_overlay_symlinks(root))
     errors.extend(check_os_release_and_sudoers(root))
@@ -93,7 +98,7 @@ def run_doctor(root: Path = ROOT, *, run_tests: bool = True) -> int:
             print(f"ERROR: {err}", file=sys.stderr)
         return 1
 
-    print("OK: static systemd, overlay symlink, os-release, and sudoers checks passed")
+    print("OK: static image.toml, systemd, overlay symlink, os-release, and sudoers checks passed")
 
     if run_tests:
         for script in sorted((root / "scripts").glob("*.sh")) + sorted((root / "scripts/vm").glob("*.sh")):
@@ -106,39 +111,3 @@ def run_doctor(root: Path = ROOT, *, run_tests: bool = True) -> int:
         )
         return res.returncode
     return 0
-
-
-DISPATCH: dict[str, list[str]] = {
-    "update": [sys.executable, "scripts/update_sources.py"],
-    "iso": [sys.executable, "scripts/build_iso.py"],
-    "export": ["bash", "scripts/export.sh"],
-    "vm-test": ["bash", "scripts/vm/install-test.sh"],
-    "cargo-sources": [sys.executable, "scripts/generate_cargo_sources.py"],
-    "ghostty-sources": [sys.executable, "scripts/generate_ghostty_sources.py"],
-}
-
-
-def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(
-        prog="mercury-dev",
-        description="Unified Mercury repo maintenance CLI.",
-    )
-    sub = parser.add_subparsers(dest="command", required=True)
-
-    doc = sub.add_parser("doctor", help="Run fast static repo hygiene checks and unit tests")
-    doc.add_argument("--no-tests", action="store_true", help="Skip unittest discovery")
-
-    for name in DISPATCH:
-        p = sub.add_parser(name, help=f"Run {name} maintenance workflow")
-        p.add_argument("args", nargs=argparse.REMAINDER)
-
-    ns = parser.parse_args(argv)
-    if ns.command == "doctor":
-        return run_doctor(ROOT, run_tests=not ns.no_tests)
-
-    cmd = [*DISPATCH[ns.command], *ns.args]
-    return subprocess.run(cmd, cwd=ROOT).returncode
-
-
-if __name__ == "__main__":
-    sys.exit(main())

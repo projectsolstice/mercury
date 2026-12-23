@@ -1,3 +1,114 @@
-#!/usr/bin/bash
-# Mercury's system helpers. Recipes live in /usr/share/mercury/justfile.
-exec just --justfile /usr/share/mercury/justfile --working-directory "${HOME}" "$@"
+#!/usr/bin/python3
+"""Mercury on-system helper CLI (info, power, upgrade, rollback, verify)."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+
+COSIGN_IMAGE = "ghcr.io/sigstore/cosign/cosign:v3.1.4@sha256:0f06154836d2de34f887a5c273506d52ca43edaa1d9e53e6510fa78a48f69c2d"
+
+
+def _read_text(path: str, default: str = "n/a") -> str:
+    try:
+        return Path(path).read_text(encoding="utf-8").strip()
+    except OSError:
+        return default
+
+
+def _cmd_out(cmd: list[str], default: str = "unknown") -> str:
+    try:
+        res = subprocess.run(cmd, capture_output=True, text=True, check=False)
+        return res.stdout.strip() if res.returncode == 0 and res.stdout.strip() else default
+    except OSError:
+        return default
+
+
+def cmd_info() -> int:
+    info_path = Path(os.environ.get("MERCURY_IMAGE_INFO", "/usr/share/mercury/image-info.json"))
+    if info_path.is_file():
+        print(info_path.read_text(encoding="utf-8").rstrip())
+    subprocess.run(["bootc", "status"], check=False)
+    profile = _cmd_out(["powerprofilesctl", "get"], "")
+    if profile:
+        print(profile)
+    print(f"Lockdown: {_read_text('/sys/kernel/security/lockdown', 'unknown')}")
+    return 0
+
+
+def cmd_power() -> int:
+    print(f"Profile:        {_cmd_out(['powerprofilesctl', 'get'])}")
+    print(f"ASPM policy:    {_read_text('/sys/module/pcie_aspm/parameters/policy')}")
+    print(f"NMI watchdog:   {_read_text('/proc/sys/kernel/nmi_watchdog')}")
+    print(f"Dirty writeback:{_read_text('/proc/sys/vm/dirty_writeback_centisecs')} cs")
+    print(f"Audio powersave:{_read_text('/sys/module/snd_hda_intel/parameters/power_save')} s")
+    print(f"Sleep mode:     {_read_text('/sys/power/mem_sleep')}")
+    print(f"Power states:   {_read_text('/sys/power/state')}")
+    print(f"Lockdown:       {_read_text('/sys/kernel/security/lockdown', 'unknown')}")
+    return 0
+
+
+def cmd_upgrade() -> int:
+    res = subprocess.run(["sudo", "bootc", "upgrade"], check=False)
+    if res.returncode != 0:
+        return res.returncode
+    return subprocess.run(["flatpak", "update", "-y"], check=False).returncode
+
+
+def cmd_rollback() -> int:
+    return subprocess.run(["sudo", "bootc", "rollback"], check=False).returncode
+
+
+def cmd_verify() -> int:
+    status = json.loads(subprocess.check_output(["bootc", "status", "--json"]))
+    image = status["status"]["booted"]["image"]
+    digest = image["imageDigest"]
+    if not re.fullmatch(r"sha256:[0-9a-f]{64}", digest):
+        raise SystemExit("Invalid booted image digest")
+    ref = image["image"]["image"].removeprefix("docker://").split("@")[0] + "@" + digest
+    with open(os.environ.get("MERCURY_IMAGE_INFO", "/usr/share/mercury/image-info.json"), encoding="utf-8") as fh:
+        info = json.load(fh)
+    repo = re.escape(info["image-vendor"] + "/" + info["image-name"])
+    print("Verifying", ref, flush=True)
+    subprocess.run(
+        [
+            "podman", "run", "--rm",
+            COSIGN_IMAGE,
+            "verify",
+            "--certificate-identity-regexp",
+            rf"(?i)^https://github\.com/{repo}/\.github/workflows/build\.yml@refs/heads/main$",
+            "--certificate-oidc-issuer", "https://token.actions.githubusercontent.com",
+            ref,
+        ],
+        check=True,
+        stdout=subprocess.DEVNULL,
+    )
+    print("Signature OK")
+    return 0
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(prog="mercury", description="Mercury OS system helper.")
+    sub = parser.add_subparsers(dest="command", required=True)
+    sub.add_parser("info", help="Show image status, deployments, power profile, and lockdown state")
+    sub.add_parser("power", help="Show current power, idle tuning, and sleep/hibernation state")
+    sub.add_parser("upgrade", help="Upgrade the OS image and Flatpaks")
+    sub.add_parser("rollback", help="Roll back to the previous OS deployment")
+    sub.add_parser("verify", help="Verify the booted image's keyless cosign signature")
+    ns = parser.parse_args(argv)
+    return {
+        "info": cmd_info,
+        "power": cmd_power,
+        "upgrade": cmd_upgrade,
+        "rollback": cmd_rollback,
+        "verify": cmd_verify,
+    }[ns.command]()
+
+
+if __name__ == "__main__":
+    sys.exit(main())

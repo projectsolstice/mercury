@@ -383,18 +383,11 @@ class SystemDefaultsTests(unittest.TestCase):
         self.assertIn("wifi.powersave=3", nm)
         self.assertIn("ethernet.wake-on-lan=1", nm)
 
-        udev = (
-            ROOT / "files/system/usr/lib/udev/rules.d/80-mercury-power.rules"
-        ).read_text()
-        self.assertNotIn('SUBSYSTEM=="usb"', udev)
-        self.assertIn('SUBSYSTEM=="pci"', udev)
-        self.assertIn('RUN+="/usr/libexec/mercury/power-tune"', udev)
-
-        link = (
-            ROOT
-            / "files/system/usr/lib/systemd/system/multi-user.target.wants/mercury-power-tune.service"
+        self.assertFalse((ROOT / "files/system/usr/lib/udev/rules.d/80-mercury-power.rules").exists())
+        self.assertFalse((ROOT / "files/system/usr/libexec/mercury/power-tune").exists())
+        self.assertFalse(
+            (ROOT / "files/system/usr/lib/systemd/system/mercury-power-tune.service").exists()
         )
-        self.assertEqual(link.readlink(), Path("../mercury-power-tune.service"))
 
         sleep = (
             ROOT / "files/system/usr/lib/systemd/sleep.conf.d/50-mercury-sleep.conf"
@@ -423,48 +416,10 @@ class SystemDefaultsTests(unittest.TestCase):
         ).read_text()
         self.assertIn("SyncIntervalSec=15m", journald)
 
-    def test_power_tune_switches_between_battery_and_ac(self):
-        script = ROOT / "files/system/usr/libexec/mercury/power-tune"
-        self.assertTrue(os.access(script, os.X_OK))
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            sys_root = root / "sys"
-            proc_root = root / "proc"
-            ac = root / "systemd-ac-power"
-            ac.write_text('#!/bin/sh\nexit "$AC_STATUS"\n')
-            ac.chmod(0o755)
-
-            laptop = proc_root / "sys/vm/laptop_mode"
-            wb = proc_root / "sys/vm/dirty_writeback_centisecs"
-            exp = proc_root / "sys/vm/dirty_expire_centisecs"
-            aspm = sys_root / "module/pcie_aspm/parameters/policy"
-            for p in (laptop, wb, exp, aspm):
-                p.parent.mkdir(parents=True, exist_ok=True)
-                p.write_text("", encoding="utf-8")
-
-            env = {
-                "PATH": f"{root}:/usr/bin:/bin",
-                "AC_STATUS": "1",
-                "MERCURY_SYS_ROOT": str(sys_root),
-                "MERCURY_PROC_ROOT": str(proc_root),
-            }
-            # Battery mode
-            subprocess.run([str(script)], env=env, check=True)
-            self.assertEqual(laptop.read_text().strip(), "5")
-            self.assertEqual(wb.read_text().strip(), "6000")
-            self.assertEqual(exp.read_text().strip(), "6000")
-            self.assertEqual(aspm.read_text().strip(), "powersupersave")
-
-            # AC mode
-            env["AC_STATUS"] = "0"
-            subprocess.run([str(script)], env=env, check=True)
-            self.assertEqual(laptop.read_text().strip(), "0")
-            self.assertEqual(wb.read_text().strip(), "1500")
-            self.assertEqual(exp.read_text().strip(), "3000")
-            self.assertEqual(aspm.read_text().strip(), "default")
-
-    def test_mercury_verify_recipe_validates_digest_and_invokes_cosign(self):
-        justfile = ROOT / "files/system/usr/share/mercury/justfile"
+    def test_mercury_verify_cli_validates_digest_and_invokes_cosign(self):
+        mercury_cli = ROOT / "files/system/usr/bin/mercury"
+        self.assertTrue(os.access(mercury_cli, os.X_OK))
+        self.assertFalse((ROOT / "files/system/usr/share/mercury/justfile").exists())
         digest = "sha256:" + "a" * 64
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -487,17 +442,13 @@ class SystemDefaultsTests(unittest.TestCase):
             )
             podman.chmod(0o755)
 
-            just_bin = shutil.which("just")
-            if just_bin is None:
-                self.skipTest("just not installed")
-
             env = {
                 "PATH": f"{root}:{os.environ.get('PATH', '/usr/bin:/bin')}",
                 "MERCURY_IMAGE_INFO": str(info),
                 "MOCK_DIGEST": digest,
             }
             res = subprocess.run(
-                [just_bin, "--justfile", str(justfile), "verify"],
+                [str(mercury_cli), "verify"],
                 env=env,
                 capture_output=True,
                 text=True,
@@ -513,7 +464,7 @@ class SystemDefaultsTests(unittest.TestCase):
 
             env["MOCK_DIGEST"] = "sha256:not-a-valid-digest"
             bad = subprocess.run(
-                [just_bin, "--justfile", str(justfile), "verify"],
+                [str(mercury_cli), "verify"],
                 env=env,
                 capture_output=True,
                 text=True,

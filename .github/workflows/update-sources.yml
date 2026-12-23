@@ -93,13 +93,8 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
-      - name: Install just
-        uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
-        with:
-          tool: just
-
       - name: Pull BuildStream image
-        run: podman pull "$(just --evaluate bst2_image)"
+        run: podman pull "$(python3 -B -m tools.solstice_build eval bst2_image)"
 
       # A failed update is restored and listed in the PR; the step still
       # fails afterwards so the run shows red.
@@ -118,7 +113,7 @@ jobs:
           if [ "$IGNORE_COOLDOWN" = true ]; then
             extra+=(--no-cooldown)
           fi
-          just update-sources --group "$GROUP" --skip "$SKIP" "${extra[@]}" \
+          python3 -B -m tools.solstice_build update-sources --group "$GROUP" --skip "$SKIP" "${extra[@]}" \
             --report "$RUNNER_TEMP/report.json" || status=$?
           echo "status=$status" >> "$GITHUB_OUTPUT"
 
