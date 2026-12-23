@@ -54,6 +54,9 @@ class ImageConfig:
         env.setdefault("SUDO_CMD", "" if os.geteuid() == 0 else "sudo")
         env.setdefault("vm_ram", str(self.vm_ram_mb))
         env.setdefault("vm_cpus", str(self.vm_cpus))
+        env.setdefault("OCI_IMAGE_CREATED", "")
+        env.setdefault("OCI_IMAGE_REVISION", "")
+        env.setdefault("OCI_IMAGE_VERSION", "")
         return env
 
     @classmethod
