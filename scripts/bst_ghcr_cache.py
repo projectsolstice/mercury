@@ -214,8 +214,10 @@ class Registry:
             url = urllib.parse.urljoin(f"{self.scheme}://{self.host}", m.group(1)) if m else None
         return tags
 
-    def get_manifest(self, tag: str) -> dict:
-        resp = self.request("GET", self._url(f"manifests/{tag}"), headers={"Accept": MANIFEST_MEDIA_TYPE})
+    def get_manifest(self, tag: str) -> dict | None:
+        resp = self.request("GET", self._url(f"manifests/{tag}"), headers={"Accept": MANIFEST_MEDIA_TYPE}, ok=(200, 404))
+        if resp.status == 404:
+            return None
         return json.loads(resp.body)
 
     def download_blob(self, digest: str, dest: str) -> None:
@@ -339,24 +341,38 @@ class Blobs:
 
 
 class PackCache:
+    UPSTREAM_FAILURE_THRESHOLD = 3
+    UPSTREAM_BACKOFF_SECONDS = 60.0
+
     def __init__(self, registry: Registry, blobs: Blobs, push: bool, upstreams: list[str], used_log: str | None):
         self.registry = registry
         self.blobs = blobs
         self.push_enabled = push
+        self.index_complete = False
+        self._misses: set[str] = set()
         try:
             self.tags = registry.list_tags()
+            self.index_complete = True
         except Exception:
-            # Serve anyway: BuildStream falls back to the public caches and
-            # builds what is missing. Pushes will report their own errors.
-            LOG.exception("could not list %s/%s; starting with an empty index", registry.host, registry.name)
+            # Serve anyway: fall back to on-demand manifest probes (with negative
+            # caching) so a transient tags/list outage never forces a 0%-hit run.
+            LOG.exception("could not list %s/%s; falling back to on-demand manifest probes", registry.host, registry.name)
             self.tags = set()
         self.roots: dict[str, tuple[str, str]] = {}  # tag -> (kind, digest)
         self.locks: dict[str, threading.Lock] = {}
         self.locks_lock = threading.Lock()
         self.upstreams = [self._upstream(u) for u in upstreams]
+        self._upstream_lock = threading.Lock()
+        self._upstream_failures: dict[str, int] = {}
+        self._upstream_backoff_until: dict[str, float] = {}
+        self._upstream_pool = (
+            concurrent.futures.ThreadPoolExecutor(max_workers=len(self.upstreams))
+            if len(self.upstreams) > 1
+            else None
+        )
         self.used_log = used_log
         self.used_lock = threading.Lock()
-        LOG.info("index: %d packs in %s/%s", len(self.tags), registry.host, registry.name)
+        LOG.info("index: %d packs in %s/%s (complete=%s)", len(self.tags), registry.host, registry.name, self.index_complete)
 
     @staticmethod
     def _upstream(url: str):
@@ -377,25 +393,53 @@ class PackCache:
             with self.used_lock, open(self.used_log, "a") as f:
                 f.write(tag + "\n")
 
+    def _probe_upstream(self, url: str, stub, strong: list[str], kind: str) -> bool:
+        now = time.monotonic()
+        with self._upstream_lock:
+            if now < self._upstream_backoff_until.get(url, 0.0):
+                return False
+        try:
+            if kind == "blob":
+                resp = stub.FetchBlob(remote_asset_pb2.FetchBlobRequest(uris=strong), timeout=30)
+            else:
+                resp = stub.FetchDirectory(
+                    remote_asset_pb2.FetchDirectoryRequest(uris=strong), timeout=30
+                )
+        except grpc.RpcError as e:
+            if e.code() == grpc.StatusCode.NOT_FOUND:
+                with self._upstream_lock:
+                    self._upstream_failures[url] = 0
+                return False
+            LOG.warning("upstream %s: %s", url, e.code().name)
+            with self._upstream_lock:
+                fails = self._upstream_failures.get(url, 0) + 1
+                self._upstream_failures[url] = fails
+                if fails >= self.UPSTREAM_FAILURE_THRESHOLD:
+                    self._upstream_backoff_until[url] = time.monotonic() + self.UPSTREAM_BACKOFF_SECONDS
+                    self._upstream_failures[url] = 0
+                    LOG.warning("backing off upstream %s for %.0fs after repeated errors", url, self.UPSTREAM_BACKOFF_SECONDS)
+            return False
+        with self._upstream_lock:
+            self._upstream_failures[url] = 0
+        return resp.status.code == code_pb2.OK
+
     def upstream_has(self, uris: list[str], kind: str) -> bool:
         # BuildStream pushes [strong_uri, weak_uri]. Query only uris[0] (the
         # strong key): FetchBlob returns OK if *any* URI in the request exists,
         # so passing both lets an unrelated upstream artifact with the same weak
         # key fool us into skipping the push of a strong key upstream lacks.
+        if not self.upstreams:
+            return False
         strong = [uris[0]]
-        for url, stub in self.upstreams:
-            try:
-                if kind == "blob":
-                    resp = stub.FetchBlob(remote_asset_pb2.FetchBlobRequest(uris=strong), timeout=60)
-                else:
-                    resp = stub.FetchDirectory(
-                        remote_asset_pb2.FetchDirectoryRequest(uris=strong), timeout=60
-                    )
-            except grpc.RpcError as e:
-                if e.code() != grpc.StatusCode.NOT_FOUND:
-                    LOG.warning("upstream %s: %s", url, e.code().name)
-                continue
-            if resp.status.code == code_pb2.OK:
+        if self._upstream_pool is None:
+            url, stub = self.upstreams[0]
+            return self._probe_upstream(url, stub, strong, kind)
+        futures = [
+            self._upstream_pool.submit(self._probe_upstream, url, stub, strong, kind)
+            for url, stub in self.upstreams
+        ]
+        for fut in concurrent.futures.as_completed(futures):
+            if fut.result():
                 return True
         return False
 
@@ -403,14 +447,22 @@ class PackCache:
         for uri in uris:
             tag = tag_for(uri)
             if tag not in self.tags:
-                continue
+                if self.index_complete or tag in self._misses:
+                    continue
             with self._lock(tag):
                 if tag not in self.roots:
+                    if tag not in self.tags and (self.index_complete or tag in self._misses):
+                        continue
                     try:
-                        self.roots[tag] = self._download(tag)
+                        downloaded = self._download(tag)
                     except Exception:
                         LOG.exception("pack %s for %s unavailable", tag[:12], uri)
                         continue
+                    if downloaded is None:
+                        self._misses.add(tag)
+                        continue
+                    self.tags.add(tag)
+                    self.roots[tag] = downloaded
             pack_kind, root = self.roots[tag]
             if pack_kind != kind:
                 continue
@@ -418,9 +470,11 @@ class PackCache:
             return uri, parse_digest(root)
         return None
 
-    def _download(self, tag: str) -> tuple[str, str]:
+    def _download(self, tag: str) -> tuple[str, str] | None:
         start = time.monotonic()
         manifest = self.registry.get_manifest(tag)
+        if manifest is None:
+            return None
         ann = manifest.get("annotations", {})
         kind, root = ann["org.mercury.bst.kind"], ann["org.mercury.bst.root"]
         if self.blobs.has(parse_digest(root)):

@@ -309,6 +309,37 @@ class CacheProxyTest(unittest.TestCase):
             push.PushBlob(remote_asset_pb2.PushBlobRequest(uris=[uri], blob_digest=art))
         self.assertEqual(FakeRegistry.head_counts.get(cache.EMPTY_CONFIG_DIGEST), 1)
 
+    def test_degraded_index_falls_back_to_on_demand_manifest_probe(self):
+        objects, channel, _ = self.proxy("builder", push=True)
+        art = put_blob(objects, b"degraded-mode-artifact")
+        uri = "urn:fdc:buildstream.build:2020:artifact:mercury/degraded/" + "7" * 64
+        missing_uri = "urn:fdc:buildstream.build:2020:artifact:mercury/missing/" + "8" * 64
+        remote_asset_pb2_grpc.PushStub(channel).PushBlob(
+            remote_asset_pb2.PushBlobRequest(uris=[uri], blob_digest=art)
+        )
+
+        # Simulate a transient tags/list failure on proxy startup.
+        local = os.path.join(self.tmp.name, "degraded", "cas")
+        os.makedirs(os.path.join(local, "objects"))
+        blobs = cache.Blobs(local, os.path.join(self.tmp.name, "degraded", "store"))
+        registry = cache.Registry(self.repo, "user", "secret", push=False)
+        registry.list_tags = lambda: (_ for _ in ()).throw(RuntimeError("502 bad gateway"))
+        packs = cache.PackCache(registry, blobs, False, [], None)
+        self.assertFalse(packs.index_complete)
+        server, port = cache.build_server(packs, blobs, "127.0.0.1:0")
+        server.start()
+        self.servers.append(server)
+        ch = grpc.insecure_channel(f"127.0.0.1:{port}")
+        fetch = remote_asset_pb2_grpc.FetchStub(ch)
+
+        hit = fetch.FetchBlob(remote_asset_pb2.FetchBlobRequest(uris=[uri]))
+        self.assertEqual(hit.status.code, code_pb2.OK)
+        self.assertEqual(hit.blob_digest, art)
+
+        miss = fetch.FetchBlob(remote_asset_pb2.FetchBlobRequest(uris=[missing_uri]))
+        self.assertEqual(miss.status.code, code_pb2.NOT_FOUND)
+        self.assertIn(cache.tag_for(missing_uri), packs._misses)
+
 
 if __name__ == "__main__":
     unittest.main()

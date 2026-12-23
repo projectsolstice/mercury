@@ -262,6 +262,13 @@ jobs:
           python3 -B -m tools.solstice_build bst artifact checkout oci/mercury.bst --directory "/src/$scratch/bundle"
           wait "$pull_chunkah"
 
+      # Generate SPDX SBOM while ~/.cache/buildstream is still warm (before
+      # Pack wipes the CAS). Attestation runs after publish.
+      - name: Generate SBOM
+        if: env.SIGN == 'true'
+        continue-on-error: true
+        run: python3 -B -m tools.solstice_build sbom
+
       - name: Write PCR signing key
         if: env.SIGN == 'true'
         env:
@@ -421,11 +428,10 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
       # ── SBOM (main / dispatch only, non-blocking) ───────────────────────
-      # Generate and attest the SPDX SBOM on the same runner after publishing
-      # (reusing checkout, just, and cosign). continue-on-error keeps SBOM
-      # hiccups from failing an already-published release.
-      - name: Generate and attest SBOM
-        if: env.SIGN == 'true' && steps.push.outputs.digest != ''
+      # Attest the SPDX SBOM generated before CAS cleanup. continue-on-error
+      # keeps SBOM hiccups from failing an already-published release.
+      - name: Attest SBOM
+        if: env.SIGN == 'true' && steps.push.outputs.digest != '' && hashFiles('mercury.spdx.json') != ''
         continue-on-error: true
         env:
           IMAGE: ${{ env.IMAGE_REGISTRY }}/${{ env.IMAGE_NAME }}
@@ -434,7 +440,6 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
-          python3 -B -m tools.solstice_build sbom
           echo "$GH_TOKEN" | cosign login ghcr.io --username "$GH_ACTOR" --password-stdin
           cosign attest --yes --timeout 10m --type spdxjson \
             --predicate mercury.spdx.json "${IMAGE}@${DIGEST}"
