@@ -645,6 +645,14 @@ config:
     if not contains "$KUIPER_CURRENT/lib" $LD_RUN_PATH
         set -gx --path LD_RUN_PATH $LD_RUN_PATH "$KUIPER_CURRENT/lib"
     end
+    set -gx --path CMAKE_PREFIX_PATH $CMAKE_PREFIX_PATH
+    if not contains "$KUIPER_CURRENT" $CMAKE_PREFIX_PATH
+        set -gx --path CMAKE_PREFIX_PATH "$KUIPER_CURRENT" $CMAKE_PREFIX_PATH
+    end
+    set -gx --path VK_ADD_LAYER_PATH $VK_ADD_LAYER_PATH
+    if not contains "$KUIPER_CURRENT/share/vulkan/explicit_layer.d" $VK_ADD_LAYER_PATH
+        set -gx --path VK_ADD_LAYER_PATH "$KUIPER_CURRENT/share/vulkan/explicit_layer.d" $VK_ADD_LAYER_PATH
+    end
     set -q XDG_DATA_DIRS; or set -gx --path XDG_DATA_DIRS /usr/local/share /usr/share
     set -gx --path XDG_DATA_DIRS $XDG_DATA_DIRS
     if not contains "$KUIPER_CURRENT/share" $XDG_DATA_DIRS
@@ -657,6 +665,8 @@ config:
     PKG_CONFIG_PATH=${HOME}/.local/share/kuiper/current/lib/pkgconfig:${PKG_CONFIG_PATH}
     CPATH=${HOME}/.local/share/kuiper/current/include:${CPATH}
     LD_RUN_PATH=${LD_RUN_PATH}:${HOME}/.local/share/kuiper/current/lib
+    CMAKE_PREFIX_PATH=${HOME}/.local/share/kuiper/current:${CMAKE_PREFIX_PATH}
+    VK_ADD_LAYER_PATH=${HOME}/.local/share/kuiper/current/share/vulkan/explicit_layer.d:${VK_ADD_LAYER_PATH}
     XDG_DATA_DIRS=${XDG_DATA_DIRS:-/usr/local/share:/usr/share}:${HOME}/.local/share/kuiper/current/share
     EOF
   - "%{install-extra}"
