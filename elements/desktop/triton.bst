@@ -4,7 +4,7 @@ sources:
 - kind: git_repo
   url: github:projectsolstice/triton.git
   track: 'r[0-9]*'
-  ref: r541-0-g31a3088f949f6701b03f76c40ff5d5100711b1ff
+  ref: r542-0-gefb0f7cd114010418c5183de830f51dc70136ec7
 
 # Generated from Cargo.lock by scripts/generate_cargo_sources.py.
 - kind: cargo2
@@ -806,6 +806,16 @@ sources:
     name: taffy
     version: 0.15.1
     sha: 31f7bd2d97198df05186f93a3a3c306845f40e8b3c22bf9279cdd7e5cf5fea7d
+  - kind: git
+    commit: 13801e8d33d05947770645440f36fd0202330e72
+    repo: https://github.com/anomalyco/tear
+    name: tear-host
+    version: 0.1.0
+  - kind: git
+    commit: 13801e8d33d05947770645440f36fd0202330e72
+    repo: https://github.com/anomalyco/tear
+    name: tear-protocol
+    version: 0.1.0
   - kind: registry
     name: tempfile
     version: 3.27.0
