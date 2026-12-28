@@ -4,7 +4,7 @@ sources:
 - kind: git_repo
   url: github:projectsolstice/triton.git
   track: 'r[0-9]*'
-  ref: r542-0-gefb0f7cd114010418c5183de830f51dc70136ec7
+  ref: r548-0-gb83aba67057e1117b0e9b35aca794282451de2b5
 
 # Generated from Cargo.lock by scripts/generate_cargo_sources.py.
 - kind: cargo2
@@ -14,6 +14,10 @@ sources:
     name: adler2
     version: 2.0.1
     sha: 320119579fcad9c21884f5c4861d16174d0e06250625266f50fe6898340abefa
+  - kind: registry
+    name: adler32furious
+    version: 0.1.2
+    sha: 5a7de6b57eacbfc41e2b56113b8ddc1e884ec7f65c10f8613d90923444f195bc
   - kind: registry
     name: aes
     version: 0.8.4
@@ -64,12 +68,12 @@ sources:
     sha: 47a64a0fd06e123e9e3cf3ad01432af17dcab8185e8023edcf184fe696f9675d
   - kind: registry
     name: async-trait
-    version: 0.1.92
-    sha: 82f6aeea286b8eb4dd3431a1be1b59d290ace00f5bfd8e2a159bc2a05e2c1667
+    version: 0.1.95
+    sha: 1e479a42d1e9018dfd6bc42c7c719078ec5a9f697a53520cbdf076569af6fcf9
   - kind: registry
     name: autocfg
-    version: 1.5.1
-    sha: f2032f911046de80f0a198e0901378627c33f59ea0ac00e363d481118bd70a53
+    version: 1.5.2
+    sha: 107d767ae7f210ff0fc54d5c3a5b82d419af40bac5d038cc0a8a85c1c9720d0c
   - kind: registry
     name: base64
     version: 0.22.1
@@ -128,8 +132,8 @@ sources:
     sha: 26b52a9543ae338f279b96b0b9fed9c8093744685043739079ce85cd58f289a6
   - kind: registry
     name: cc
-    version: 1.14.0
-    sha: e2c83b047f9bcb5587644e37662f4d130495e397921920a78a9f7508bb9f9fc9
+    version: 1.16.0
+    sha: 7739e4728d64ba8d226aaa7b43327ae0f9c96845bd55e846e2611132900b3be4
   - kind: registry
     name: cfg-if
     version: 1.0.5
@@ -256,12 +260,16 @@ sources:
     sha: 4bdf85a5bc8b49a7a104626cda0d7687a65acf630529b5486b88f92a0d1160c1
   - kind: registry
     name: flate2
-    version: 1.1.11
-    sha: 626d4928326b646e70f65ed36fc7cf9f206bdb68a0019ee7c6b4709da4e084c4
+    version: 1.2.0
+    sha: 975a0ab832310b6b56696e262b2e54af2f39ef6bdf51a5b82a2f559d5e3986c7
   - kind: registry
     name: float-cmp
     version: 0.9.0
     sha: 98de4bbd547a563b716d8dfa9aad1cb19bfab00f4fa09a6a4ed21dbcf44ce9c4
+  - kind: registry
+    name: foldhash
+    version: 0.2.0
+    sha: 77ce24cb58228fbb8aa041425bb1050850ac19177686ea6e0f41a70416f56fdb
   - kind: registry
     name: font-types
     version: 0.10.1
@@ -400,8 +408,8 @@ sources:
     sha: 875a5a69ac2bab1a891711cf5eccbec1ce0341ea805560dcd90b7a2e925132e8
   - kind: registry
     name: js-sys
-    version: 0.3.107
-    sha: 8dc09d2154098bbf4ef54eab6b117a3c24cbbffe94046b16ee6d6d4510584d3a
+    version: 0.3.108
+    sha: 33915f1f0a132c7128a9498205a2a52446ad796544e3e3b95dda059c48b7a849
   - kind: registry
     name: kdl
     version: 4.7.1
@@ -416,16 +424,16 @@ sources:
     sha: 6aae1df220ece3c0ada96b8153459b67eebe9ae9212258bb0134ae60416fdf76
   - kind: registry
     name: kurbo
-    version: 0.13.1
-    sha: 4b60dfc32f652b926df6192e55525b16d186c69d47876c3ead4da5cc9f8450e2
+    version: 0.13.2
+    sha: d81955189231c3ba88324091588384f55ff31b2b651958892675a852cc0237ed
   - kind: registry
     name: lazy_static
     version: 1.5.1
     sha: 20870f649af7073d53e38067b2a84312175d56ea15217e1b15bc83506ec50afb
   - kind: registry
     name: libc
-    version: 0.2.191
-    sha: 65cd87c9a6d60536580b316ad985726104730a5151c99845f2490428ef91240a
+    version: 0.2.192
+    sha: 8cccbe505377e09edd634cc071be482879f2a2c6e8503a71693da34dba924308
   - kind: registry
     name: libloading
     version: 0.8.9
@@ -536,8 +544,8 @@ sources:
     sha: 384b8ab6d37215f3c5301a95a4accb5d64aa607f1fcb26a11b5303878451b4fe
   - kind: registry
     name: ordered-stream
-    version: 0.2.0
-    sha: 9aa2b01e1d916879f73a53d01d1d6cee68adbb31d6d9177a8cfce093cced1d50
+    version: 0.2.1
+    sha: 7e27344bab6bd370563c941d3bc338c1af8c6b93245abbe4a9a75f7c03a8c41f
   - kind: registry
     name: pam-client2
     version: 0.5.6
@@ -592,8 +600,8 @@ sources:
     sha: 10ab3eb7f3becc3a1cbc4f2c6f20267996cfc1a6467a873763411b136a122715
   - kind: registry
     name: proc-macro2
-    version: 1.0.107
-    sha: 985e7ec9bb745e6ce6535b544d84d6cd6f7ad8bd711c398938ae983b91a766d9
+    version: 1.0.113
+    sha: 00f528c9ee4b908f08eb962dc889d0131b4f10de6eecd9e83c18fbaee1bef229
   - kind: registry
     name: procfs
     version: 0.18.0
@@ -604,8 +612,8 @@ sources:
     sha: e6401bf7b6af22f78b563665d15a22e9aef27775b79b149a66ca022468a4e405
   - kind: registry
     name: pxfm
-    version: 0.2.1
-    sha: 5688da11ccf90d77535f99e6ea6db13c1c8930cfd0f48a28e00127750724006d
+    version: 0.2.4
+    sha: 26c301690eb006f320690710c034b16ae9951e083276b5c0adc6dce26be3d1ae
   - kind: registry
     name: qoi
     version: 0.4.1
@@ -636,16 +644,16 @@ sources:
     sha: 985ede7b27e96936c369ba18787c9178af0ef38d130792fc88e936242a7071c4
   - kind: registry
     name: rangemap
-    version: 1.9.0
-    sha: f2d43a8c8c74056248124068fde0df374d1ddf9039e747d190f01c36faeaab08
+    version: 1.10.0
+    sha: 29c02dfcabcb2d496f41c9cdf9d5a33e115455225c68012e1a98f589e04dbffd
   - kind: registry
     name: read-fonts
     version: 0.35.0
     sha: 6717cf23b488adf64b9d711329542ba34de147df262370221940dfabc2c91358
   - kind: registry
     name: read-fonts
-    version: 0.41.0
-    sha: 046a7d674daf459825b32f5062056d6882db0d2f5a479fbd76ccfc870ac18709
+    version: 0.47.0
+    sha: a39d2f8f681030a7bcbbcf3e8568775ac2393afd51401a2e2133ee89e3953897
   - kind: registry
     name: regex-automata
     version: 0.4.19
@@ -672,8 +680,8 @@ sources:
     sha: 08d43f7aa6b08d49f382cde6a7982047c3426db949b1424bc4b7ec9ae12c6ce2
   - kind: registry
     name: rustix
-    version: 1.1.6
-    sha: e5e76742e5294153d4dde1207dbec5bdd81eef6fabdc0d2118babadabfd858aa
+    version: 1.1.7
+    sha: 78fc28619c8989d5a51b5e9d2aa50debdfbb0ede0659b117f31a1bf800072f51
   - kind: registry
     name: rustversion
     version: 1.0.23
@@ -732,16 +740,20 @@ sources:
     sha: 7a9c6883ca9c3c7c90e888de77b7a5c849c779d25d74a1269b0218b14e8b136c
   - kind: registry
     name: siphasher
-    version: 1.0.5
-    sha: 54b968a05db2b6e4775083dace666558c5ebb5fce602385006c48dfe8d68454e
+    version: 1.0.6
+    sha: cec46f711611ccc34f2e73b2c8a1ae785dc993c84467a374c7f9f70cc30acfb5
+  - kind: registry
+    name: sirocco
+    version: 0.4.3
+    sha: fe0bb60b4d32f2b470fe03345e9595395ea33f6ae1e41d2b2d83a8d7efe03fab
   - kind: registry
     name: skrifa
     version: 0.37.0
     sha: 8c31071dedf532758ecf3fed987cdb4bd9509f900e026ab684b4ecb81ea49841
   - kind: registry
     name: skrifa
-    version: 0.44.0
-    sha: 819ab7d62b1d3e72d9d9dea5650bac30424f9111364bb94928dbf5ecad1baa68
+    version: 0.50.0
+    sha: e85ba678a6023a063d0a78c8770f1c166674ef46af13523d05eff67430f79dfe
   - kind: registry
     name: slab
     version: 0.4.12
@@ -752,8 +764,8 @@ sources:
     sha: bdd58c3c93c3d278ca835519292445cb4b0d4dc59ccfdf7ceadaab3f8aeb4038
   - kind: registry
     name: smallvec
-    version: 1.16.6
-    sha: 3244542535d5de959d90ec55d1b5ff0fd2bb7b1310223907d5f11932847f7b59
+    version: 1.16.7
+    sha: a45c9b37f353e2af7d6d19bee9af91fb0c46dec0cdf92fa014e882ee916cb56b
   - kind: registry
     name: smithay-client-toolkit
     version: 0.21.1
@@ -766,6 +778,10 @@ sources:
     name: socket2
     version: 0.6.7
     sha: 6c82ecb6d3ec0fdcb95f7888314ae961077031c05fb6977ed0f27dab5433f17b
+  - kind: registry
+    name: stable_deref_trait
+    version: 1.2.1
+    sha: 6ce2be8dc25455e1f91df71bfa12ad37d7af1092ae736f3a6cd0e37bc7810596
   - kind: registry
     name: strict-num
     version: 0.1.1
@@ -788,16 +804,20 @@ sources:
     sha: 9f12b12995e3638c70618c1facb1ce65302f6a6f706b675f07c58a5d7391120e
   - kind: registry
     name: swash
-    version: 0.2.10
-    sha: 6c2499c2d826531388872b2268718aed907a39bd785ab0dcfe57fab26283f92e
+    version: 0.2.11
+    sha: e6f621388fa1ef631c2d6e6349da3c850ef3a06df6b8c883b4ae7073046cde8e
   - kind: registry
     name: syn
     version: 2.0.119
     sha: 872831b642d1a07999a962a351ed35b955ea2cfc8f3862091e2a240a84f17297
   - kind: registry
     name: syn
-    version: 3.0.10
-    sha: 4ae9ccbea3a7b0b09443036490c8f34a8b1b760fd345e5c0dae0aac718faea79
+    version: 3.0.12
+    sha: b72eeaa69e2cd64084ba427a92c2838858189ee7942021345e2e5cedf20f3ae5
+  - kind: registry
+    name: synstructure
+    version: 0.14.0
+    sha: 901704edd0dfe137f1987838ee4f259e4e063c31371bdb423f7ae38ec6f77f02
   - kind: registry
     name: sys-locale
     version: 0.3.2
@@ -807,12 +827,12 @@ sources:
     version: 0.15.1
     sha: 31f7bd2d97198df05186f93a3a3c306845f40e8b3c22bf9279cdd7e5cf5fea7d
   - kind: git
-    commit: 13801e8d33d05947770645440f36fd0202330e72
+    commit: 1e5ab1d4652a0a401b8fd033f3398ed2b4750b11
     repo: https://github.com/anomalyco/tear
     name: tear-host
     version: 0.1.0
   - kind: git
-    commit: 13801e8d33d05947770645440f36fd0202330e72
+    commit: 1e5ab1d4652a0a401b8fd033f3398ed2b4750b11
     repo: https://github.com/anomalyco/tear
     name: tear-protocol
     version: 0.1.0
@@ -826,16 +846,16 @@ sources:
     sha: b6aaf5339b578ea85b50e080feb250a3e8ae8cfcdff9a461c9ec2904bc923f52
   - kind: registry
     name: thiserror
-    version: 2.0.21
-    sha: 09e52cb86a36cede5cb101bf8908837b3e4c6e5e59fe7fd85c23fb56200d189e
+    version: 2.0.26
+    sha: eed097e7ea265c0cc610729d5a2542355ca5767d9611d32047dd348bb81eb622
   - kind: registry
     name: thiserror-impl
     version: 1.0.69
     sha: 4fee6c4efc90059e10f81e6d42c60a18f76588c3d74cb83a0b242a2b6c7504c1
   - kind: registry
     name: thiserror-impl
-    version: 2.0.21
-    sha: fe5197923287db20a58125f0bc85c062f7f2c892de97b18c356f9efb14b28524
+    version: 2.0.26
+    sha: 9123361536d497a5b4cf8fec9ff0206aeeb0279cf109811f238a64a956fa8e16
   - kind: registry
     name: thread_local
     version: 1.1.10
@@ -854,8 +874,8 @@ sources:
     sha: fd3ca314f692efd6c868f8408f53fe444634a845f96c028b97d35f6a1f79f0ee
   - kind: registry
     name: tokio
-    version: 1.54.2
-    sha: f7702d3d4e86c25d85d951165f46c3ca888d603a63ed730268bec62f60d67312
+    version: 1.55.1
+    sha: a24fcb985fb3225094813ef0a31bf46ac93c9cae3c875f0930cf111b55c347ec
   - kind: registry
     name: tokio-macros
     version: 2.7.2
@@ -866,8 +886,8 @@ sources:
     sha: 173f25c883cd2176a2d8212155638c0a60d484a9d84546d270866f40f56b6e49
   - kind: registry
     name: toml_edit
-    version: 0.25.21+spec-1.1.0
-    sha: 88497dab46de5bf343ec66b05c251e48c6213f3e9170c70a70a823f7abe886a4
+    version: 0.25.22+spec-1.1.0
+    sha: 6b9e2f174230a9e221833335599d494f42b5888d57ba05bad4ea1eea52708a79
   - kind: registry
     name: toml_parser
     version: 1.1.7+spec-1.1.0
@@ -878,8 +898,8 @@ sources:
     sha: 009dbb7700f11c55ef83aebbe4c0e9cf1f1ac0844bd8d6f00dc38f302026e13a
   - kind: registry
     name: tracing
-    version: 0.1.44
-    sha: 63e71662fa4b2a2c3a26f570f037eb95bb1f85397f3cd8076caed2f026a6d100
+    version: 0.1.45
+    sha: 9261c4c33832b1ab2d4467efefbcb48b616461db0bc85dbbb398ef8058d71e77
   - kind: registry
     name: tracing-attributes
     version: 0.1.32
@@ -890,8 +910,8 @@ sources:
     sha: 35ce68ad442924d0ecb5b35745e9f6c4acff2825ebb76cfccafacef9eed5315f
   - kind: registry
     name: tracing-subscriber
-    version: 0.3.23
-    sha: cb7f578e5945fb242538965c2d0b04418d38ec25c79d160cd279bf0731c8d319
+    version: 0.3.24
+    sha: 9e98ad6ef3fc67ef03a0d0907ced80cb96de58862a9bcca4cb7b97405178c213
   - kind: registry
     name: ttf-parser
     version: 0.25.1
@@ -938,8 +958,8 @@ sources:
     sha: 06abde3611657adf66d383f00b093d7faecc7fa57071cce2578660c9f1010821
   - kind: registry
     name: uuid
-    version: 1.29.3
-    sha: 3c14b15dffa2f4bd712103e857140aa04a4f2ff6e955c77d7eb8e53ee02a3b64
+    version: 1.30.0
+    sha: 22fba122fa19a06b197404c06a270ca3f71336b6be37e3caacbb1f8060bd844b
   - kind: registry
     name: version_check
     version: 0.9.5
@@ -954,20 +974,20 @@ sources:
     sha: b67efb37e106e55ce722a510d6b5f9c17f083e5fc79afc2badeb12cc313d9487
   - kind: registry
     name: wasm-bindgen
-    version: 0.2.130
-    sha: a0181c14ddd6c7b8b0b0132a5f1ea2f32be0d893cd3ea97b6e3b28886b8a3d1c
+    version: 0.2.131
+    sha: 18e5f814917065b8ddd19846d13f505774b4a5467eecb0bbe8d4b09212855868
   - kind: registry
     name: wasm-bindgen-macro
-    version: 0.2.130
-    sha: 6e931a02a39abdbf66966fc35902b5ed58344750a70885bed4ebb3d8eaf28ed9
+    version: 0.2.131
+    sha: d872aa2e0562d356030319721e531a8ed7d9a5993665fdbec34164f39b91b1a8
   - kind: registry
     name: wasm-bindgen-macro-support
-    version: 0.2.130
-    sha: 2ca4b54280e455bd831e33a6b8e734baf432fe63fbc35c42ac14ce67a043a53a
+    version: 0.2.131
+    sha: 7ee02243e690d838d8614750216a99a50c90d06273916bfe0fc863c708b95fe1
   - kind: registry
     name: wasm-bindgen-shared
-    version: 0.2.130
-    sha: 3b1f9c3798725016c6ee5f2f57869ec0831e8bbc0ab0310a86e787e97f41389e
+    version: 0.2.131
+    sha: dade1fafdb9d96e4fe7a4797eab844745770c213fed7782d44f9315167bc87b4
   - kind: registry
     name: wayland-backend
     version: 0.3.17
@@ -1014,8 +1034,8 @@ sources:
     sha: d8eab23fefc9e41f8e841df4a9c707e8a8c4ed26e944ef69297184de2785e3be
   - kind: registry
     name: web-sys
-    version: 0.3.107
-    sha: d7d179596ff5ec0f6de4db64d54011bde6289cc49603d3a6e4ce3f329207ab88
+    version: 0.3.108
+    sha: 9c9d4be7b2cd23cc3846041f92aad9858065ac34a8c384770c82e5f6a5a2f937
   - kind: registry
     name: weezl
     version: 0.1.12
@@ -1089,13 +1109,21 @@ sources:
     version: 0.2.2
     sha: ac366ea532fa8ee6a992cec9dea525b1dc284e69702f36c2ab5fbebadc81ec86
   - kind: registry
+    name: yoke
+    version: 0.8.4
+    sha: 417ef3fcf6c300b7dbd25c85531a746931c02ad536f3cf4786ed1e88223340b3
+  - kind: registry
+    name: yoke-derive
+    version: 0.8.4
+    sha: ec8ebde2db3681e8c9980cc27822030e68752690ddfa9473e739aeb4dbde6d71
+  - kind: registry
     name: zbus
-    version: 6.6.0
-    sha: 1e0ea2f1a9da0558d47969ca08a4bb5397aa0a2d1e700e599c72f2064b2c0abe
+    version: 6.9.0
+    sha: e4adc72f1c326825fe21d3f56b348c70f0c300910f33154204b9b661f0803142
   - kind: registry
     name: zbus_macros
-    version: 6.6.0
-    sha: f6101224e3a5ff01f23f19510837e30aae926060869781b79f7b230203420c26
+    version: 6.9.0
+    sha: 20a1d9475002d1c9c4384c132dc115c530a26780472885d271202e1c7366e375
   - kind: registry
     name: zbus_utils
     version: 6.2.0
@@ -1117,25 +1145,37 @@ sources:
     version: 0.8.66
     sha: f89bca3b96ceb3cfcb4572790402f977442270d252b9a8504ebc258760c55f94
   - kind: registry
+    name: zerofrom
+    version: 0.1.8
+    sha: 0ec05a11813ea801ff6d75110ad09cd0824ddba17dfe17128ea0d5f68e6c5272
+  - kind: registry
+    name: zerofrom-derive
+    version: 0.1.8
+    sha: f75b4683f6c7f45248d4d64056a24298c6281e0993356d7d1b4a1a962ef10d4a
+  - kind: registry
     name: zlib-rs
-    version: 0.6.9
-    sha: aa76918995d776d9dd34d371030be228d021137449771493d56e29f77e4148ac
+    version: 0.6.10
+    sha: 7e4ed0bf7436019eef56a2c8f4a7a7b420b63852ef94040b93a82877682feb14
   - kind: registry
     name: zmij
     version: 1.0.23
     sha: 29666d0abbfad1e3dc4dcf6144730dd3a3ab225bbbdac83319345b1b44ccfc1b
+  - kind: registry
+    name: zocket
+    version: 0.2.2
+    sha: 17f93525a9098423fbb5e6106aec63a65c00ef72ead7e25b8c494b68ba6ce66c
   - kind: registry
     name: zruntime
     version: 0.2.5
     sha: 48c0667dd8e1db295f4b839a567215743351653ab1668026f47bf8ebc848eb23
   - kind: registry
     name: zune-core
-    version: 0.5.4
-    sha: c1a65ee146f41cb456b005bc898af3ab1495ded4ee61ac3637103f40ccacac18
+    version: 0.5.6
+    sha: 7a0c9618cb48dd637f299644aee840956c4e0a4c758e53740bed4f0a780c595a
   - kind: registry
     name: zune-jpeg
-    version: 0.5.15
-    sha: 27bc9d5b815bc103f142aa054f561d9187d191692ec7c2d1e2b4737f8dbd7296
+    version: 0.5.19
+    sha: e39092388c778273591853da532df6a144145767ed5e4f7ab7c909e1bd59ca15
 build-depends:
 - freedesktop-sdk.bst:components/rust.bst
 - freedesktop-sdk.bst:components/pkg-config.bst
