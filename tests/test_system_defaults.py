@@ -223,6 +223,8 @@ class SystemDefaultsTests(unittest.TestCase):
         kuiper_bst = (ROOT / "elements/system/kuiper.bst").read_text()
         self.assertIn('set -gx --append PATH "$KUIPER_CURRENT/bin"', kuiper_bst)
         self.assertIn('set -g --append fish_complete_path "$KUIPER_CURRENT/share/fish/vendor_completions.d"', kuiper_bst)
+        self.assertIn('CMAKE_PREFIX_PATH', kuiper_bst)
+        self.assertIn('VK_ADD_LAYER_PATH', kuiper_bst)
         self.assertNotIn("fish_add_path", kuiper_bst)
 
     def test_kuiper_preinstall_manifest_units_and_overlay(self):

@@ -162,6 +162,15 @@ def main(argv: list[str] | None = None) -> int:
     p_upd.add_argument("args", nargs=argparse.REMAINDER)
 
     sub.add_parser("lint", help="Run bootc container lint and composefs/zram/oomd checks")
+
+    p_abi = sub.add_parser(
+        "abi-smoke",
+        help="Verify host glibc/Mesa/Vulkan ABI compatibility against kuiper/nixpkgs-unstable",
+    )
+    p_abi.add_argument("rootfs")
+    p_abi.add_argument("--skip-nixpkgs", action="store_true")
+    p_abi.add_argument("--run-in-rootfs", action="store_true")
+
     sub.add_parser("sbom", help="Generate SPDX SBOM")
 
     p_ver = sub.add_parser("verify", help="Verify cosign signature of published image")
@@ -220,6 +229,15 @@ def main(argv: list[str] | None = None) -> int:
         return vm.vm_boot(config, iso=ns.iso, disk=ns.disk, memory_mb=ns.memory, cpus=ns.cpus, autologin_root=not ns.no_autologin)
     if ns.command == "lint":
         return _run_lint(config)
+    if ns.command == "abi-smoke":
+        cmd = [sys.executable, "scripts/abi_smoke_test.py", ns.rootfs]
+        if ns.skip_nixpkgs:
+            cmd.append("--skip-nixpkgs")
+        if ns.run_in_rootfs:
+            cmd.append("--run-in-rootfs")
+            if config.sudo_cmd:
+                cmd.append("--sudo")
+        return subprocess.run(cmd, cwd=config.root, env=config.env_dict(), check=False).returncode
     if ns.command == "sbom":
         return _run_sbom(config)
     if ns.command == "verify":

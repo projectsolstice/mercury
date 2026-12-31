@@ -18,6 +18,7 @@ on:
       - "tools/**"
       - "project.conf"
       - "include/**"
+      - "scripts/abi_smoke_test.py"
       - "scripts/bst_ghcr_cache.py"
       - "scripts/image_rootfs.py"
       - "scripts/uki_pe.py"
@@ -314,6 +315,7 @@ jobs:
           sudo python3 -I scripts/image_rootfs.py verify "$MERCURY_ROOTFS" "$SCRATCH/bundle/metadata.jsonl"
           python3 -B -m tools.solstice_build verify-uki "$MERCURY_ROOTFS"
           python3 -B -m tools.solstice_build lint
+          python3 -B -m tools.solstice_build abi-smoke "$MERCURY_ROOTFS" --run-in-rootfs
           wait "$cleanup"
 
       - name: Remove signing keys

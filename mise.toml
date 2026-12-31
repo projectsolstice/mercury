@@ -37,6 +37,10 @@ run = "python3 -B -m tools.solstice_build iso"
 description = "Run bootc container lint and composefs/zram/oomd checks"
 run = "python3 -B -m tools.solstice_build lint"
 
+[tasks."abi:smoke"]
+description = "Verify host glibc/Mesa/Vulkan ABI compatibility against kuiper"
+run = "python3 -B -m tools.solstice_build abi-smoke"
+
 [tasks."vm:test"]
 description = "Run unencrypted + LUKS2 install, OOBE, and boot checks in QEMU"
 run = "python3 -B -m tools.solstice_build vm-test"
